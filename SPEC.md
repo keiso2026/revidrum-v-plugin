@@ -1,0 +1,352 @@
+# ReviDrum V - Specification v0.1 (draft)
+
+Status: APPROVED by the user on 2026-12-10 ("このまま進めて"),
+with all 7 decision points in section 7 approved as recommended.
+v1.0.0 source implementation is COMPLETE (2026-12-10): Linux
+local build (VST3 + Standalone) succeeds, all 39 DSP checks in
+section 9 pass, and the UI capture has been checked (see
+PROGRESS.md for measured values and the interpretation notes).
+The Mac build (including any GitHub upload) has NOT started and
+must NOT start until the user gives a separate instruction.
+Date: 2026-12-10
+Basis: Simmons SDS-V (SDS5, 1981) owner's / service documentation
+and published technical descriptions of the modules. Behavioural
+model written from those documents and from the offline sound
+prototype in ~/workspace/simmons-prototype/ (rendered and checked
+2026-12-10); no third-party emulation code or samples are used.
+"Simmons" / "SDS-V" appear only in this internal specification;
+the product name and GUI do NOT use them.
+
+## 1. Basic information
+- Name (proposed): ReviDrum V
+- Series: drum-synth instrument, standalone (no existing series)
+- Type: analog-modelled electronic drum kit instrument (VSTi),
+  5 drum voices + 1 synthesized hi-hat voice (see decision 2)
+- Vendor: keiso (internal metadata only. GUI shows the plugin
+  name only)
+- Manufacturer code: Keis (unchanged) / Plugin code: RDV5
+  (proposed; does not clash with RCH7 / RCH9 / RC76 / RC2A /
+  RCDS / RV24 / RVRM / RVQR / RV48 / RVMT / SPlt / Smex / Haas /
+  SFMS / SADS / Trgn / Trsy / RTAP / RTLT)
+- Formats: VST3 / AU / Standalone, JUCE 8.0.10, GitHub Actions
+  (macos-15-intel; if that runner fails to start, do not
+  re-queue the same runner indefinitely)
+- Minimum macOS: Intel 10.13 or later / Apple Silicon 11 or
+  later, fixed in both CMakeLists.txt (before project()) and
+  the workflow; verified with vtool after the build. An
+  empty/unparseable vtool result counts as unverified, not
+  passed.
+- Universal binary (do not switch to Intel-only)
+- Bundle ID (proposed): com.keiso.revidrumv
+- Repository (proposed): keiso2026/revidrum-v-plugin (Public,
+  needed for free GitHub Actions builds)
+- Version display: small version label in the bottom-right
+  corner of the GUI, taken from the project version definition
+  (no hard-coded copy)
+- Licence: AGPLv3 from the start (LICENSE file and README
+  licence section, same as all other keiso plugins)
+
+## 2. Concept / what is modelled
+
+- The SDS-V drum brain (1981): one analog synthesizer voice per
+  drum, played from hexagonal pads. The standard brain carried
+  Bass Drum, Snare and three Tom modules; each module is the
+  same basic circuit with ranges/parts optimised per drum.
+- A module makes its sound from three parts, and ONLY these:
+  - Tone: a VCO whose pitch starts high and falls to the tuned
+    pitch as the head "relaxes" (the Bend control). Exaggerated
+    Bend is the famous falling "pew" tom sound.
+  - Noise: white noise through a swept lowpass filter
+    (SSM2044 4-pole in the hardware); the noise gets duller as
+    the sound decays.
+  - Click: a very short burst at the attack, the stick hitting
+    the head, level set against the drum body.
+- On the hardware the trigger voltage did more than set the
+  volume: on Bass/Toms it also altered the noise pitch, and on
+  Toms the Bend depth. A hard hit is a DIFFERENT sound, not
+  just a louder one. This behaviour is part of the model
+  (section 3.4) and was confirmed in the prototype renders
+  (soft vs hard low tom in lineup.wav).
+- What this plugin is NOT: no samples anywhere, no GM drum
+  library ambitions, no sequencer, no effects section. It is
+  the six synthesizer voices and their mixer, played by MIDI.
+
+## 3. Signal flow / DSP
+
+Per voice (all six voices share this engine; per-type internal
+constants in section 3.3 give each drum its character):
+
+```
+MIDI note (fixed map, sec. 3.5) + velocity
+        |
+        v
+  trigger ----> Bend envelope (exp fall, tau = Decay x 0.55)
+        |              |  modulates VCO pitch (start = Pitch x
+        |              |  2^(Bend/12)) and noise brightness
+        v              v
+  Tone VCO (sine + 0.18 x 2nd harmonic, phase-continuous)
+        |
+  Noise gen (deterministic per-voice seed) -> 2x 2-pole
+        lowpass in series (SSM2044-style 4-pole approx.),
+        cutoff = Noise Tone, sweeping down with the envelope
+        |
+  Click: 3 ms highpassed noise burst, own level
+        |
+  mix by Noise/Tone balance + Click level
+        |
+  Amp envelope: exp decay, (level)^1.6 curve
+        |
+  Voice Level / Pan -> stereo master (Master knob, limiter-free,
+  soft clip only as a safety at 0 dBFS - see 3.6)
+```
+
+- Sample rates: 44.1 kHz to 192 kHz (coefficients recomputed
+  per rate; envelopes are time-based, not sample-count based)
+- Oversampling: none in v1.0. The tone is a sine (no aliasing
+  of consequence) and the noise is band-limited by its own
+  lowpass. Latency: zero, nothing to report to the host.
+- Denormal protection included.
+- ON/OFF (whole plugin): about 40 ms crossfade, DSP keeps
+  running while bypassed (common rule).
+- Parameter smoothing: a few ms on every knob that affects a
+  sounding voice. Retriggering a voice that is still decaying
+  resumes from the current envelope level and does NOT reset
+  the oscillator phase (standing rule - no head click).
+- Voices are monophonic per drum (a drum cannot overlap
+  itself) and polyphonic across drums: max 6 voices sounding.
+
+### 3.1 Tone / Bend
+- Pitch is the SETTLED pitch (after the bend has fallen), in
+  Hz, per-voice range in section 4. Display also shows the
+  nearest note name for tuning by ear.
+- Bend range 0 to +24 semitones (downward only, as hardware).
+  Bend time is fixed at tau = 0.55 x Decay (decision 4).
+
+### 3.2 Noise / filter
+- One noise source per voice, re-seeded deterministically per
+  trigger from a per-voice counter, so a rendered project is
+  reproducible (same hit = same noise, unlike the hardware;
+  this is deliberate for DAW use and matches how the offline
+  prototype was rendered).
+- Cutoff starts at Noise Tone x (0.5 + 0.5 x velocity) and
+  sweeps down following the amp envelope.
+
+### 3.3 Per-type internal character (not knobs, fixed per voice)
+| Voice | Noise decay vs Tone decay | Notes |
+|---|---|---|
+| Kick | 0.7 x | click-heavy, bend also deepens with velocity |
+| Snare | 1.6 x | noise tail outlives the tone, as a real snare |
+| Tom H/M/L | 0.7 x | identical circuit, only Pitch range differs |
+| Hi-Hat | - (no tone) | noise only, highpassed; see decision 2 |
+
+### 3.4 Velocity behaviour (hardware style, decision 5)
+- Level: velocity^1.2.
+- Bend depth (Kick/Toms): scaled 0.35..1.0 by velocity.
+- Noise brightness (Kick/Toms): scaled 0.5..1.0 by velocity.
+- Global Vel Sens knob (master section) compresses/expands
+  the incoming velocity before all of the above.
+
+### 3.5 MIDI map (fixed in v1.0, GM-aligned)
+| Note | Voice |
+|---|---|
+| 36 (C1) | Kick |
+| 38 (D1) | Snare |
+| 48 (C2) | Tom High |
+| 45 (A1) | Tom Mid |
+| 41 (F1) | Tom Low |
+| 42 (F#1) | Hi-Hat Closed |
+| 46 (A#1) | Hi-Hat Open (chokes Closed and vice versa) |
+Notes outside the map are ignored. Note-off is ignored (one-shot
+voices, as on the hardware). A PANIC button stops all voices.
+
+### 3.6 Master section
+Master volume, Vel Sens, PANIC, ON/OFF. A safety soft clipper
+at 0 dBFS on the stereo bus only (all six voices at full level
+can sum over 0 dBFS); it is not a sound-design feature and does
+not engage at normal levels.
+
+## 4. Parameters (per voice, selected voice is edited)
+
+| Parameter | Range | Default | Notes |
+|---|---|---|---|
+| Pitch | per voice (below) | per voice | settled pitch, Hz + note name |
+| Bend | 0..24 st | per voice | downward pitch envelope depth |
+| Decay | 0.03..1.50 s | per voice | amp + filter sweep time |
+| Noise Tone | 400..12000 Hz | per voice | noise lowpass cutoff (log) |
+| Noise/Tone | 0..100 % | per voice | 0 = tone only, 100 = noise only |
+| Click | 0..100 % | per voice | attack burst level |
+| Level | -inf..+6 dB | 0 dB | voice mixer level |
+| Pan | L100..R100 | per voice | constant-power |
+
+Pitch ranges / defaults and per-voice defaults = the offline
+prototype values (~/workspace/simmons-prototype/), so v1.0
+starts from the exact sounds the user has already heard:
+
+| Voice | Pitch range | Pitch | Bend | Decay | Noise Tone | N/T | Click | Pan |
+|---|---|---|---|---|---|---|---|---|
+| Kick | 25..120 Hz | 48 | 16 | 0.30 | 2500 | 15% | 90% | C |
+| Snare | 80..400 Hz | 185 | 3 | 0.11 | 6500 | 72% | 70% | C |
+| Tom High | 60..330 Hz | 165 | 12 | 0.42 | 3000 | 22% | 50% | L25 |
+| Tom Mid | 45..250 Hz | 124 | 12 | 0.48 | 2600 | 22% | 50% | C |
+| Tom Low | 35..200 Hz | 92 | 12 | 0.55 | 2200 | 22% | 50% | R25 |
+| Hi-Hat | (no Pitch/Bend) | - | - | 0.05 C / 0.60 O | 9000 | 100% | 30% | C |
+
+Hi-Hat Decay is one knob: Closed uses it as-is, Open uses
+it x 8 (both notes share the voice's other settings).
+
+Global parameters: Master (0..100 %, default 80 %), Vel Sens
+(0..100 %, default 75 %), ON/OFF (ON).
+
+Not in v1.0: per-voice outputs (multi-out, decision 3), cymbal
+voice, bend-time knob, upward bend, per-voice velocity curves,
+MIDI learn / remapping, any effects (EQ/comp/reverb), sequencer.
+
+## 5. Presets (12 factory presets)
+
+A preset sets ALL voices' parameters + Master/Vel Sens (it is
+a whole kit, unlike the per-module presets of the hardware).
+
+1. Prototype 2026 - the section-4 defaults; identical settings
+   to the WAV prototype the user auditioned on 2026-12-10.
+2. Classic 81 - balanced factory-style kit, moderate bend (8 st
+   on toms), brighter snare.
+3. Deep Pew - toms Bend 20-24 st, long decays: the exaggerated
+   synth-tom sound.
+4. Tight Studio - short decays everywhere, low click, bend 5 st:
+   sits under acoustic-style arrangements.
+5. Big Ballad - low tunings, long tom decays, soft click, wide
+   pans: 80s ballad kit.
+6. Electro Disco - high kick tuning, short snare, closed-hat
+   forward (Level +3 dB).
+7. Loose & Dark - Noise Tone halved on all voices, long kick,
+   bend 10 st.
+8. All Noise - Noise/Tone 90 %+ on toms/snare: noise-drum
+   experiment kit.
+9. Sub Kick - kick Pitch 36 Hz / Bend 20 st, toms muted-low
+   levels: kick showcase.
+10. Minimal Electro - only kick/snare/hat at full level, toms
+    Level -inf: three-piece electronic kit.
+11. Timpani Toms - tom bend 2 st, long decays, low noise:
+    pitched-percussion use.
+12. Init Kit - every voice at its section-4 default with
+    Bend 6 st and Click 40 %: neutral starting point.
+
+Plus the series-standard features (standing user rule,
+2026-12-03), already in the template code - do not re-implement:
+- User presets: save the whole kit under a user-given name,
+  shown in the same preset menu as "User: <name>", with save /
+  delete. One JSON per preset in the user application data
+  folder under keiso/ReviDrum V/User Presets. No file IO on
+  the audio thread.
+- A/B comparison: two snapshots of the WHOLE kit, edits
+  auto-kept in the selected side, one-button toggle, A->B copy
+  button (label ">", ASCII, 28 px), stored in the plugin state.
+
+## 6. GUI (draft)
+
+```
++--------------------------------------------------------------+
+| ReviDrum V        [Preset menu v] [Save]   A [>] B   [ON]    |
+|                                                              |
+|  (Kick) (Snare) (Tom H) (Tom M) (Tom L) (Hat)   <- hex pads  |
+|                                                              |
+|  Editing: TOM LOW                                            |
+|  Pitch   Bend   Decay   Noise    N/T     Click  Level  Pan   |
+|  (knob)  (knob) (knob)  Tone     (knob)  (knob) (knob) (knob)|
+|   92 Hz   12 st  0.55 s (knob)    22 %    50 %   0 dB   R25  |
+|                                                              |
+|  Master (knob)  Vel Sens (knob)  [PANIC]           v1.0.0    |
++--------------------------------------------------------------+
+```
+
+- Voice selection: six hexagonal buttons (a nod to the pads;
+  no logo, no trademark text). The selected voice's knobs are
+  shown; switching voices does not change any sound.
+- Hi-Hat selected: Pitch and Bend knobs are shown disabled
+  (greyed, labelled "-") so the layout never moves.
+- Title: "ReviDrum V" only (no developer name, no trademark).
+- Window size: 880 x 480 (draft). Layout budget: header 56 +
+  hex row 96 + knob block 8 x 104 wide = 832 + margins 48 =
+  880; verify arithmetically again before the build.
+
+## 7. Decision points
+
+1. Name / plugin code: ReviDrum V / RDV5 ★ as proposed
+   (alternatives: "ReviHex Drums" - leans on the pad shape;
+   "ReviDrum 81" - leans on the year).
+2. Voices: ★ 5 drums + synthesized Hi-Hat (6 voices; hat is
+   noise-only, open/closed with choke). The hardware hat was
+   a later sample-based module, so a synthesized hat is an
+   addition, labelled as such.
+   Alternatives: (a) 5 drums only, strictly the standard
+   brain; (b) 7 voices with a synthesized Cymbal too (weakest
+   analog model of the set; crash needs a different, metallic
+   multi-oscillator engine).
+3. Outputs: ★ stereo only in v1.0. Alternative: per-voice
+   multi-out from v1.0 (DAW mixer per drum; more host-
+   compatibility surface to test).
+4. Bend time: ★ fixed at tau = 0.55 x Decay (one less knob,
+   matches the prototype the user heard). Alternative: a
+   per-voice Bend Time knob (9 knobs per voice).
+5. Velocity: ★ hardware style fixed (level + bend depth +
+   noise brightness, section 3.4) with one global Vel Sens
+   knob. Alternative: per-voice Vel Sens knob replacing Pan
+   (pan then fixed per voice as in section 4).
+6. Snare noise tail: ★ kept as a fixed per-type internal
+   (section 3.3), not a knob. Alternative: expose a per-voice
+   "Noise Decay" knob (10 knobs per voice - GUI grows).
+7. GUI motif: ★ hexagonal voice-select buttons. Alternative:
+   plain labelled buttons (safest, least character).
+
+## 8. Standard features checklist
+
+All of these come from ~/workspace/vst-template/ - tick when
+verified in this plugin's source, do not rewrite them:
+- [x] Started from the template copy (placeholders all replaced)
+- [x] User presets (save / delete, "User: <name>") - template code
+- [x] A/B comparison + A->B copy (">" 28 px) - template code
+- [x] ON/OFF ~40 ms crossfade, DSP runs while bypassed - template code
+- [x] GUI title is the plugin name only; version label bottom-right
+      from the project version - template code
+- [x] 10 or more factory presets (12 planned, section 5)
+- [x] AGPLv3 LICENSE + README licence section
+- [x] README with copy-paste xattr commands (real paths)
+- [x] Deployment target 10.13 in CMakeLists (before project()) and
+      in the workflow; vtool check fails on empty values
+
+## 9. Verification before delivery
+
+- Linux local build first (VST3 / Standalone) as a code check only.
+- DSP tests (measurable, prototype values as reference):
+  - Tom Low pitch fall: FFT peak of the first 60 ms within
+    160..210 Hz, and of 350..600 ms within 80..110 Hz
+    (prototype measured approx. 167 Hz -> 108 Hz).
+  - Kick pitch fall: early peak clearly above the settled
+    peak (prototype approx. 111 Hz -> 55 Hz).
+  - Decay accuracy: time to -40 dB within +/-15 % of the
+    Decay knob for a tone-only voice (Noise/Tone = 0).
+  - Noise/Tone extremes: at 0 % the noise-band energy
+    (3..6 kHz, snare) is at least 30 dB below the at-100 %
+    render, and vice versa for the tone fundamental at 100 %.
+  - Click: energy in the first 5 ms at Click 100 % is at
+    least 6 dB above the Click 0 % render.
+  - Velocity: hard-hit Tom Low bend depth (early/late FFT
+    peak ratio) measurably larger than the soft-hit render.
+  - Hat choke: Open hat followed 100 ms later by Closed hat
+    falls to -40 dB within 80 ms of the closed trigger.
+  - Retrigger: retriggering a decaying tom produces no sample
+    jump larger than the voice's own peak slope (no head click).
+  - Silence: every voice is below -80 dBFS 2 s after trigger
+    at maximum Decay.
+  - Determinism: two renders of the same hit are bit-identical.
+- UI capture at the Linux check: render the editor without a
+  window frame to ui-capture.png in the project folder, present
+  it in this chat, and check the capture itself for overflow /
+  overlap / clipped labels (standing rule, 2026-12-07).
+- GUI layout budget verified arithmetically before the Mac build.
+- Mac build on GitHub Actions (only on the user's separate
+  instruction); vtool minos reported separately for Intel and
+  Apple Silicon.
+- Artifact confirmed to contain VST3 and AU before delivery.
+- DAW check by the user is still required after delivery; do
+  not call the plugin finished before that confirmation.
