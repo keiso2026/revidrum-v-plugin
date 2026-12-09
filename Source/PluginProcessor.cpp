@@ -1,0 +1,452 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+// =====================================================================
+// ReviDrum V processor. Common parts (snapshots, A/B, state, bypass
+// crossfade) follow the shared template; the PLUGIN-SPECIFIC parts
+// are the parameter layout, the factory preset values, the fixed
+// MIDI map handling and pushing parameters into the drum engine.
+// =====================================================================
+
+namespace
+{
+float logSkew (float min, float max)
+{
+    const double mid = std::sqrt ((double) min * (double) max);
+    return (float) (std::log (0.5) / std::log ((mid - min) / ((double) max - min)));
+}
+juce::NormalisableRange<float> logRange (float min, float max, float interval = 0.0f)
+{
+    return juce::NormalisableRange<float> (min, max, interval, logSkew (min, max));
+}
+juce::String noteNameForFreq (float freq)
+{
+    static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    if (freq <= 0.0f) return {};
+    const int n = (int) std::lround (69.0 + 12.0 * std::log2 ((double) freq / 440.0));
+    return juce::String (names[juce::jlimit (0, 127, n) % 12]) + juce::String (n / 12 - 1);
+}
+juce::AudioParameterFloatAttributes pitchAttributes()
+{
+    return juce::AudioParameterFloatAttributes().withLabel ("Hz")
+        .withStringFromValueFunction ([] (float v, int)
+        {
+            return juce::String ((int) std::lround (v)) + " Hz (" + noteNameForFreq (v) + ")";
+        });
+}
+juce::AudioParameterFloatAttributes hzAttributes()
+{
+    return juce::AudioParameterFloatAttributes().withLabel ("Hz")
+        .withStringFromValueFunction ([] (float v, int)
+        {
+            if (v >= 1000.0f) return juce::String (v / 1000.0f, 2) + " kHz";
+            return juce::String ((int) std::lround (v)) + " Hz";
+        });
+}
+juce::AudioParameterFloatAttributes secAttributes()
+{
+    return juce::AudioParameterFloatAttributes().withLabel ("s")
+        .withStringFromValueFunction ([] (float v, int)
+        {
+            if (v < 1.0f) return juce::String ((int) std::lround (v * 1000.0f)) + " ms";
+            return juce::String (v, 2) + " s";
+        });
+}
+juce::AudioParameterFloatAttributes pctAttributes()
+{
+    return juce::AudioParameterFloatAttributes().withLabel ("%")
+        .withStringFromValueFunction ([] (float v, int) { return juce::String ((int) std::lround (v)) + " %"; });
+}
+juce::AudioParameterFloatAttributes levelAttributes()
+{
+    // SPEC section 4: Level is -inf..+6 dB. -60 dB is the parameter
+    // floor and is displayed (and treated) as -inf / mute.
+    return juce::AudioParameterFloatAttributes().withLabel ("dB")
+        .withStringFromValueFunction ([] (float v, int)
+        {
+            if (v <= -59.5f) return juce::String ("-inf");
+            return juce::String (v, 1) + " dB";
+        });
+}
+juce::AudioParameterFloatAttributes panAttributes()
+{
+    return juce::AudioParameterFloatAttributes()
+        .withStringFromValueFunction ([] (float v, int)
+        {
+            if (std::abs (v) < 0.01f) return juce::String ("C");
+            if (v < 0.0f) return "L" + juce::String ((int) std::lround (-v * 100.0f));
+            return "R" + juce::String ((int) std::lround (v * 100.0f));
+        });
+}
+} // namespace
+
+const char* ReviDrumVAudioProcessor::voicePrefix (int voice)
+{
+    static const char* prefixes[keisoplug::numDrumVoices] = { "kick", "snare", "tomH", "tomM", "tomL", "hat" };
+    return prefixes[juce::jlimit (0, keisoplug::numDrumVoices - 1, voice)];
+}
+const char* ReviDrumVAudioProcessor::voiceSuffix (int paramIndex)
+{
+    static const char* suffixes[numVoiceParams] = { "Pitch", "Bend", "Decay", "NoiseTone",
+                                                    "NoiseMix", "Click", "Level", "Pan" };
+    return suffixes[juce::jlimit (0, numVoiceParams - 1, paramIndex)];
+}
+juce::String ReviDrumVAudioProcessor::voiceDisplayName (int voice)
+{
+    static const char* names[keisoplug::numDrumVoices] = { "Kick", "Snare", "Tom High", "Tom Mid", "Tom Low", "Hi-Hat" };
+    return names[juce::jlimit (0, keisoplug::numDrumVoices - 1, voice)];
+}
+int ReviDrumVAudioProcessor::voiceForNote (int noteNumber, bool& openHat)
+{
+    openHat = false;
+    switch (noteNumber)
+    {
+        case 36: return keisoplug::voiceKick;
+        case 38: return keisoplug::voiceSnare;
+        case 48: return keisoplug::voiceTomHigh;
+        case 45: return keisoplug::voiceTomMid;
+        case 41: return keisoplug::voiceTomLow;
+        case 42: return keisoplug::voiceHat;
+        case 46: openHat = true; return keisoplug::voiceHat;
+        default: return -1;
+    }
+}
+
+ReviDrumVAudioProcessor::ReviDrumVAudioProcessor()
+ : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+   apvts (*this, nullptr, "Parameters", createParameterLayout())
+{
+    bypassParameter = apvts.getRawParameterValue (bypassParameterID);
+    masterParameter = apvts.getRawParameterValue (masterParameterID);
+    velSensParameter = apvts.getRawParameterValue (velSensParameterID);
+    presetParameter = apvts.getRawParameterValue (presetParameterID);
+    for (int v = 0; v < keisoplug::numDrumVoices; ++v)
+        for (int i = 0; i < numVoiceParams; ++i)
+            voiceParameters[v][i] = apvts.getRawParameterValue (voiceParamID (v, i));
+}
+ReviDrumVAudioProcessor::~ReviDrumVAudioProcessor() = default;
+
+juce::AudioProcessorValueTreeState::ParameterLayout ReviDrumVAudioProcessor::createParameterLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { bypassParameterID, 1 }, "Bypass", false));
+
+    // Per-voice parameters (SPEC section 4). Pitch ranges differ per
+    // voice; every other range is shared.
+    static const float pitchMin[keisoplug::numDrumVoices] = { 25.0f, 80.0f, 60.0f, 45.0f, 35.0f, 80.0f };
+    static const float pitchMax[keisoplug::numDrumVoices] = { 120.0f, 400.0f, 330.0f, 250.0f, 200.0f, 400.0f };
+    for (int v = 0; v < keisoplug::numDrumVoices; ++v)
+    {
+        const auto& def = keisoplug::defaultVoiceParams (v);
+        const auto name = voiceDisplayName (v);
+        auto addParam = [&] (int idx, const juce::String& label, juce::NormalisableRange<float> range,
+                             float defaultValue, juce::AudioParameterFloatAttributes attrs)
+        {
+            layout.add (std::make_unique<juce::AudioParameterFloat> (
+                juce::ParameterID { voiceParamID (v, idx), 1 }, name + " " + label, range, defaultValue, attrs));
+        };
+        addParam (idxPitch, "Pitch", logRange (pitchMin[v], pitchMax[v], 0.1f), def.pitch, pitchAttributes());
+        addParam (idxBend, "Bend", juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), def.bend,
+                  juce::AudioParameterFloatAttributes().withLabel ("st")
+                      .withStringFromValueFunction ([] (float val, int) { return juce::String (val, 1) + " st"; }));
+        addParam (idxDecay, "Decay", logRange (0.03f, 1.50f, 0.001f), def.decay, secAttributes());
+        addParam (idxNoiseTone, "Noise Tone", logRange (400.0f, 12000.0f, 1.0f), def.noiseTone, hzAttributes());
+        addParam (idxNoiseMix, "Noise/Tone", juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), def.noiseMix * 100.0f, pctAttributes());
+        addParam (idxClick, "Click", juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), def.click * 100.0f, pctAttributes());
+        addParam (idxLevel, "Level", juce::NormalisableRange<float> (-60.0f, 6.0f, 0.1f), def.levelDb, levelAttributes());
+        addParam (idxPan, "Pan", juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), def.pan, panAttributes());
+    }
+
+    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { masterParameterID, 1 }, "Master",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), 80.0f, pctAttributes()));
+    layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { velSensParameterID, 1 }, "Vel Sens",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), 75.0f, pctAttributes()));
+
+    // Factory preset selector. The editor reads these names back from
+    // this parameter, so this list is the single source of truth.
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { presetParameterID, 1 }, "Preset", juce::StringArray {
+        "Prototype 2026", "Classic 81", "Deep Pew", "Tight Studio",
+        "Big Ballad", "Electro Disco", "Loose & Dark", "All Noise",
+        "Sub Kick", "Minimal Electro", "Timpani Toms", "Init Kit"
+    }, 0));
+    return layout;
+}
+
+void ReviDrumVAudioProcessor::setParameterValue (const char* id, float v)
+{
+    if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v));
+}
+void ReviDrumVAudioProcessor::setParameterValue (const juce::String& id, float v)
+{
+    if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v));
+}
+
+// Snapshots cover EVERY parameter except the preset selector, so the
+// per-voice parameters are included automatically.
+keisoplug::ParameterSnapshot ReviDrumVAudioProcessor::captureParameterSnapshot()
+{
+    keisoplug::ParameterSnapshot s; s.initialised = true;
+    for (auto* p : getParameters()) if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+    { if (rp->paramID == presetParameterID) continue; s.values[rp->paramID] = rp->convertFrom0to1 (rp->getValue()); }
+    return s;
+}
+void ReviDrumVAudioProcessor::applyParameterSnapshot (const keisoplug::ParameterSnapshot& s)
+{
+    if (! s.initialised) return;
+    for (auto* p : getParameters()) if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+    { auto it = s.values.find (rp->paramID); if (it != s.values.end()) rp->setValueNotifyingHost (rp->convertTo0to1 (it->second)); }
+}
+void ReviDrumVAudioProcessor::setActiveABSlot (int slot) { slot = juce::jlimit (0, 1, slot); if (slot == activeABSlot) return; auto cur = captureParameterSnapshot(); (activeABSlot == 0 ? abSlotA : abSlotB) = cur; activeABSlot = slot; auto& inc = (slot == 0 ? abSlotA : abSlotB); if (! inc.initialised) inc = cur; else applyParameterSnapshot (inc); }
+void ReviDrumVAudioProcessor::copyABSlotAToB() { if (activeABSlot == 0 || ! abSlotA.initialised) abSlotA = captureParameterSnapshot(); abSlotB = abSlotA; }
+bool ReviDrumVAudioProcessor::saveUserPreset (const juce::String& n) { return keisoplug::saveUserPreset (n, captureParameterSnapshot()); }
+bool ReviDrumVAudioProcessor::loadUserPreset (const juce::String& n) { keisoplug::ParameterSnapshot s; if (! keisoplug::loadUserPreset (n, s)) return false; applyParameterSnapshot (s); return true; }
+
+void ReviDrumVAudioProcessor::applyPresetIfChanged()
+{
+    const int p = (int) presetParameter->load(); if (lastPreset < 0) { lastPreset = p; return; } if (p == lastPreset) return; lastPreset = p;
+    applyFactoryPreset (p);
+}
+
+// =====================================================================
+// Factory presets (SPEC section 5). A preset sets ALL voices plus
+// Master / Vel Sens (a whole kit). Built by starting from the SPEC
+// section 4 defaults and overriding the fields each kit changes.
+// =====================================================================
+namespace
+{
+struct KitPreset
+{
+    keisoplug::VoiceParams v[keisoplug::numDrumVoices];
+    float master = 80.0f, velSens = 75.0f;
+};
+KitPreset defaultKit()
+{
+    KitPreset k;
+    for (int i = 0; i < keisoplug::numDrumVoices; ++i) k.v[i] = keisoplug::defaultVoiceParams (i);
+    return k;
+}
+void setVoice (KitPreset& k, int voice, float pitch, float bend, float decay,
+               float noiseTone, float noiseMixPct, float clickPct)
+{
+    auto& p = k.v[voice];
+    p.pitch = pitch; p.bend = bend; p.decay = decay; p.noiseTone = noiseTone;
+    p.noiseMix = noiseMixPct / 100.0f; p.click = clickPct / 100.0f;
+}
+const std::array<KitPreset, 12>& kitPresets()
+{
+    using namespace keisoplug;
+    static const std::array<KitPreset, 12> presets = []
+    {
+        std::array<KitPreset, 12> all;
+        // 1. Prototype 2026 - the section 4 defaults, unchanged.
+        all[0] = defaultKit();
+        // 2. Classic 81 - moderate bend (8 st toms), brighter snare.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 55, 12, 0.28f, 2800, 12, 80);
+          setVoice (k, voiceSnare, 190, 2, 0.13f, 7500, 65, 60);
+          setVoice (k, voiceTomHigh, 175, 8, 0.40f, 3200, 20, 45); k.v[voiceTomHigh].pan = -0.30f;
+          setVoice (k, voiceTomMid, 132, 8, 0.46f, 2800, 20, 45);
+          setVoice (k, voiceTomLow, 98, 8, 0.52f, 2400, 20, 45);  k.v[voiceTomLow].pan = 0.30f;
+          setVoice (k, voiceHat, 200, 0, 0.05f, 9500, 100, 25);
+          all[1] = k; }
+        // 3. Deep Pew - toms Bend 20-24 st, long decays.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 50, 18, 0.35f, 2400, 15, 85);
+          setVoice (k, voiceSnare, 180, 4, 0.12f, 6000, 70, 65);
+          setVoice (k, voiceTomHigh, 180, 24, 0.70f, 3000, 25, 50); k.v[voiceTomHigh].pan = -0.35f;
+          setVoice (k, voiceTomMid, 135, 22, 0.80f, 2600, 25, 50);
+          setVoice (k, voiceTomLow, 100, 20, 0.90f, 2200, 25, 50);  k.v[voiceTomLow].pan = 0.35f;
+          all[2] = k; }
+        // 4. Tight Studio - short decays, low click, bend 5 st.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 60, 6, 0.15f, 3000, 10, 50);
+          setVoice (k, voiceSnare, 200, 1, 0.07f, 7000, 60, 40);
+          setVoice (k, voiceTomHigh, 170, 5, 0.20f, 3200, 15, 30); k.v[voiceTomHigh].pan = -0.20f;
+          setVoice (k, voiceTomMid, 130, 5, 0.22f, 2800, 15, 30);
+          setVoice (k, voiceTomLow, 95, 5, 0.25f, 2400, 15, 30);  k.v[voiceTomLow].pan = 0.20f;
+          setVoice (k, voiceHat, 200, 0, 0.04f, 9000, 100, 20);
+          k.master = 85.0f;
+          all[3] = k; }
+        // 5. Big Ballad - low tunings, long tom decays, soft click, wide pans.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 42, 14, 0.45f, 2000, 18, 60);
+          setVoice (k, voiceSnare, 170, 3, 0.18f, 5500, 75, 50);
+          setVoice (k, voiceTomHigh, 150, 10, 0.80f, 2600, 25, 40); k.v[voiceTomHigh].pan = -0.50f;
+          setVoice (k, voiceTomMid, 112, 10, 0.90f, 2300, 25, 40);  k.v[voiceTomMid].pan = -0.15f;
+          setVoice (k, voiceTomLow, 82, 10, 1.00f, 2000, 25, 40);   k.v[voiceTomLow].pan = 0.45f;
+          setVoice (k, voiceHat, 200, 0, 0.06f, 9000, 100, 30);
+          all[4] = k; }
+        // 6. Electro Disco - high kick, short snare, hat forward (+3 dB).
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 70, 10, 0.22f, 3200, 10, 95);
+          setVoice (k, voiceSnare, 210, 2, 0.09f, 8000, 68, 75);
+          setVoice (k, voiceTomHigh, 175, 9, 0.35f, 3000, 20, 50);
+          setVoice (k, voiceTomMid, 132, 9, 0.40f, 2600, 20, 50);
+          setVoice (k, voiceTomLow, 98, 9, 0.45f, 2200, 20, 50);
+          setVoice (k, voiceHat, 200, 0, 0.045f, 9500, 100, 35); k.v[voiceHat].levelDb = 3.0f;
+          k.master = 85.0f;
+          all[5] = k; }
+        // 7. Loose & Dark - Noise Tone halved, long kick, bend 10 st.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 48, 10, 0.50f, 1250, 15, 70);
+          setVoice (k, voiceSnare, 185, 3, 0.16f, 3250, 72, 55);
+          setVoice (k, voiceTomHigh, 165, 10, 0.60f, 1500, 22, 40);
+          setVoice (k, voiceTomMid, 124, 10, 0.70f, 1300, 22, 40);
+          setVoice (k, voiceTomLow, 92, 10, 0.80f, 1100, 22, 40);
+          setVoice (k, voiceHat, 200, 0, 0.05f, 4500, 100, 25);
+          all[6] = k; }
+        // 8. All Noise - Noise/Tone 90 %+ on toms and snare.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 48, 12, 0.30f, 2500, 60, 40);
+          setVoice (k, voiceSnare, 185, 3, 0.14f, 6500, 95, 40);
+          setVoice (k, voiceTomHigh, 165, 8, 0.42f, 3000, 92, 40);
+          setVoice (k, voiceTomMid, 124, 8, 0.48f, 2600, 92, 40);
+          setVoice (k, voiceTomLow, 92, 8, 0.55f, 2200, 90, 40);
+          all[7] = k; }
+        // 9. Sub Kick - kick 36 Hz / Bend 20 st, toms low in the mix.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 36, 20, 0.50f, 1800, 20, 80);
+          k.v[voiceSnare].levelDb = -6.0f;
+          k.v[voiceTomHigh].levelDb = -12.0f;
+          k.v[voiceTomMid].levelDb = -12.0f;
+          k.v[voiceTomLow].levelDb = -12.0f;
+          k.v[voiceHat].levelDb = -6.0f;
+          k.master = 85.0f;
+          all[8] = k; }
+        // 10. Minimal Electro - kick / snare / hat only, toms muted.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 65, 12, 0.25f, 2800, 12, 90);
+          setVoice (k, voiceSnare, 195, 2, 0.10f, 7200, 70, 70);
+          k.v[voiceTomHigh].levelDb = -60.0f;
+          k.v[voiceTomMid].levelDb = -60.0f;
+          k.v[voiceTomLow].levelDb = -60.0f;
+          k.master = 85.0f;
+          all[9] = k; }
+        // 11. Timpani Toms - tom bend 2 st, long decays, low noise.
+        { auto k = defaultKit();
+          setVoice (k, voiceKick, 45, 8, 0.35f, 2000, 10, 60);
+          setVoice (k, voiceTomHigh, 196, 2, 0.90f, 1800, 8, 35); k.v[voiceTomHigh].pan = -0.30f;
+          setVoice (k, voiceTomMid, 147, 2, 1.00f, 1600, 8, 35);
+          setVoice (k, voiceTomLow, 110, 2, 1.10f, 1400, 8, 35);  k.v[voiceTomLow].pan = 0.30f;
+          k.v[voiceSnare].levelDb = -9.0f;
+          k.v[voiceHat].levelDb = -9.0f;
+          all[10] = k; }
+        // 12. Init Kit - section 4 defaults with Bend 6 st, Click 40 %.
+        { auto k = defaultKit();
+          for (int i = 0; i < numDrumVoices; ++i) { k.v[i].bend = 6.0f; k.v[i].click = 0.40f; }
+          k.v[voiceHat].bend = 0.0f;   // hat Bend is unused; keep it at 0
+          all[11] = k; }
+        return all;
+    }();
+    return presets;
+}
+} // namespace
+
+void ReviDrumVAudioProcessor::applyFactoryPreset (int index)
+{
+    const auto& pr = kitPresets()[(size_t) juce::jlimit (0, 11, index)];
+    for (int v = 0; v < keisoplug::numDrumVoices; ++v)
+    {
+        setParameterValue (voiceParamID (v, idxPitch), pr.v[v].pitch);
+        setParameterValue (voiceParamID (v, idxBend), pr.v[v].bend);
+        setParameterValue (voiceParamID (v, idxDecay), pr.v[v].decay);
+        setParameterValue (voiceParamID (v, idxNoiseTone), pr.v[v].noiseTone);
+        setParameterValue (voiceParamID (v, idxNoiseMix), pr.v[v].noiseMix * 100.0f);
+        setParameterValue (voiceParamID (v, idxClick), pr.v[v].click * 100.0f);
+        setParameterValue (voiceParamID (v, idxLevel), pr.v[v].levelDb);
+        setParameterValue (voiceParamID (v, idxPan), pr.v[v].pan);
+    }
+    setParameterValue (masterParameterID, pr.master);
+    setParameterValue (velSensParameterID, pr.velSens);
+    presetJustApplied = true;
+}
+
+void ReviDrumVAudioProcessor::pushParametersToDSP()
+{
+    for (int v = 0; v < keisoplug::numDrumVoices; ++v)
+    {
+        keisoplug::VoiceParams p;
+        p.pitch     = voiceParameters[v][idxPitch]->load();
+        p.bend      = voiceParameters[v][idxBend]->load();
+        p.decay     = voiceParameters[v][idxDecay]->load();
+        p.noiseTone = voiceParameters[v][idxNoiseTone]->load();
+        p.noiseMix  = voiceParameters[v][idxNoiseMix]->load() / 100.0f;
+        p.click     = voiceParameters[v][idxClick]->load() / 100.0f;
+        p.levelDb   = voiceParameters[v][idxLevel]->load();
+        p.pan       = voiceParameters[v][idxPan]->load();
+        dsp.setVoiceParams (v, p);
+    }
+    dsp.setMaster (masterParameter->load() / 100.0f);
+    dsp.setVelSens (velSensParameter->load() / 100.0f);
+}
+
+void ReviDrumVAudioProcessor::prepareToPlay (double sr, int samplesPerBlock)
+{
+    currentSampleRate = sr;
+    dsp.prepare (sr, samplesPerBlock);
+    smoothedBypassGain.reset (sr, 0.04);
+    smoothedBypassGain.setCurrentAndTargetValue (bypassParameter->load() > 0.5f ? 0.0f : 1.0f);
+    lastPreset = -1;
+    setLatencySamples (dsp.getLatencySamples());
+}
+void ReviDrumVAudioProcessor::releaseResources() {}
+bool ReviDrumVAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto& out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo();
+}
+
+void ReviDrumVAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+{
+    juce::ScopedNoDenormals noDenormals;
+    buffer.clear();
+    applyPresetIfChanged();
+    pushParametersToDSP();
+    if (presetJustApplied) { dsp.snapParameters(); presetJustApplied = false; }
+    if (panicRequested.exchange (false))
+        dsp.panic();
+
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples == 0 || buffer.getNumChannels() < 2)
+        return;
+
+    smoothedBypassGain.setTargetValue (bypassParameter->load() > 0.5f ? 0.0f : 1.0f);
+
+    int pos = 0;
+    for (const auto metadata : midiMessages)
+    {
+        const auto msg = metadata.getMessage();
+        const int at = juce::jlimit (0, numSamples, metadata.samplePosition);
+        if (at > pos) { dsp.processRange (buffer, pos, at - pos); pos = at; }
+
+        if (msg.isNoteOn())
+        {
+            bool openHat = false;
+            const int voice = voiceForNote (msg.getNoteNumber(), openHat);
+            if (voice >= 0)
+                dsp.trigger (voice, msg.getFloatVelocity(), openHat);
+        }
+        else if (msg.isController()
+                 && (msg.getControllerNumber() == 120 || msg.getControllerNumber() == 123))
+        {
+            dsp.panic();   // all sound off / all notes off
+        }
+        // Note-offs are ignored: one-shot voices (SPEC 3.5).
+    }
+    dsp.processRange (buffer, pos, numSamples - pos);
+
+    // Bypass crossfade (~40 ms, smoothed above). The DSP ran either
+    // way, so voices keep decaying while bypassed (SPEC section 3).
+    float* outL = buffer.getWritePointer (0);
+    float* outR = buffer.getWritePointer (1);
+    for (int n = 0; n < numSamples; ++n)
+    {
+        const float g = smoothedBypassGain.getNextValue();
+        outL[n] *= g;
+        outR[n] *= g;
+    }
+}
+juce::AudioProcessorEditor* ReviDrumVAudioProcessor::createEditor() { return new ReviDrumVAudioProcessorEditor (*this); }
+void ReviDrumVAudioProcessor::getStateInformation (juce::MemoryBlock& dest) { if (auto state = apvts.copyState(); state.isValid()) { juce::ValueTree ab ("ABState"); ab.setProperty ("activeSlot", activeABSlot, nullptr); ab.setProperty ("slotA", keisoplug::snapshotToJSONString (abSlotA), nullptr); ab.setProperty ("slotB", keisoplug::snapshotToJSONString (abSlotB), nullptr); state.addChild (ab, -1, nullptr); std::unique_ptr<juce::XmlElement> xml (state.createXml()); copyXmlToBinary (*xml, dest); } }
+void ReviDrumVAudioProcessor::setStateInformation (const void* data, int size) { std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, size)); if (xml != nullptr && xml->hasTagName (apvts.state.getType())) { auto tree = juce::ValueTree::fromXml (*xml); auto ab = tree.getChildWithName ("ABState"); abSlotA = {}; abSlotB = {}; activeABSlot = 0; if (ab.isValid()) { abSlotA = keisoplug::snapshotFromJSONString (ab.getProperty ("slotA", "").toString()); abSlotB = keisoplug::snapshotFromJSONString (ab.getProperty ("slotB", "").toString()); activeABSlot = juce::jlimit (0, 1, (int) ab.getProperty ("activeSlot", 0)); } apvts.replaceState (tree); lastPreset = -1; } }
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new ReviDrumVAudioProcessor(); }
