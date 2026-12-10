@@ -12,7 +12,13 @@
 // crossfade with the DSP running while bypassed. There are no
 // Mix / Output parameters - an instrument's globals are Master and
 // Vel Sens (SPEC sections 3.6 / 3.4).
-class ReviDrumVAudioProcessor final : public juce::AudioProcessor
+//
+// v1.1.0 (user request, 2026-12-10): the processor also inherits
+// juce::AsyncUpdater so MIDI program changes received on the audio
+// thread can be applied on the message thread (see processBlock /
+// applyPendingProgramChange in the .cpp).
+class ReviDrumVAudioProcessor final : public juce::AudioProcessor,
+                                      public juce::AsyncUpdater
 {
 public:
     ReviDrumVAudioProcessor(); ~ReviDrumVAudioProcessor() override;
@@ -40,6 +46,11 @@ public:
     void requestPanic() { panicRequested.store (true); }
     keisoplug::PluginDSP& getDSPForTest() { return dsp; }
     bool isVoiceActive (int v) const { return dsp.isVoiceActive (v); }
+    int getNoteMap() const { return noteMapParameter != nullptr ? (int) noteMapParameter->load() : 0; }
+    // Applies a program change recorded by processBlock. Called by
+    // handleAsyncUpdate() on the message thread; the test harness
+    // calls it directly to perform the same deferred step.
+    void applyPendingProgramChange();
 
     keisoplug::ParameterSnapshot captureParameterSnapshot();
     void applyParameterSnapshot (const keisoplug::ParameterSnapshot& snapshot);
@@ -59,6 +70,9 @@ public:
     static constexpr const char* masterParameterID = "master";
     static constexpr const char* velSensParameterID = "velSens";
     static constexpr const char* presetParameterID = "preset";
+    // v1.1.0, append-only: existing IDs above are unchanged.
+    static constexpr const char* noteMapParameterID = "noteMap";
+    enum NoteMapIndex { noteMapGM = 0, noteMapUJAM = 1 };
 
     // === PLUGIN-SPECIFIC: per-voice parameter IDs ===
     // Voice order matches keisoplug::DrumVoice. Suffix order:
@@ -71,11 +85,18 @@ public:
         return juce::String (voicePrefix (voice)) + voiceSuffix (paramIndex);
     }
     static juce::String voiceDisplayName (int voice);
-    // Fixed MIDI map (SPEC 3.5): returns the voice index, or -1 for
-    // an unmapped note; openHat is set for note 46.
-    static int voiceForNote (int noteNumber, bool& openHat);
+    // Switchable MIDI note map (SPEC 3.5, v1.1.0): returns the
+    // voice index for a note under the given map (noteMapGM /
+    // noteMapUJAM), or -1 for an unmapped note; openHat is set
+    // for the open-hat note (46 in both maps).
+    static int voiceForNote (int noteNumber, bool& openHat, int noteMap);
+    // All note numbers that trigger a voice under the given map,
+    // in display order (the first is the "primary" note shown on
+    // the GUI's hex buttons). The hat lists closed then open.
+    static juce::Array<int> notesForVoice (int voice, int noteMap);
 
 private:
+    void handleAsyncUpdate() override;
     void applyPresetIfChanged();
     void applyFactoryPreset (int index);
     void setParameterValue (const char* parameterID, float plainValue);
@@ -87,6 +108,12 @@ private:
     std::atomic<float>* masterParameter = nullptr;
     std::atomic<float>* velSensParameter = nullptr;
     std::atomic<float>* presetParameter = nullptr;
+    std::atomic<float>* noteMapParameter = nullptr;
+    // Program change requested on the audio thread (v1.1.0):
+    // processBlock only stores the number here and calls
+    // triggerAsyncUpdate(); the preset parameter is set on the
+    // message thread in applyPendingProgramChange(). -1 = none.
+    std::atomic<int> pendingProgram { -1 };
     std::atomic<float>* voiceParameters[keisoplug::numDrumVoices][numVoiceParams] = {};
 
     int lastPreset = -1;

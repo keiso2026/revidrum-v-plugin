@@ -14,11 +14,14 @@
 // (SPEC section 6).
 
 // Hexagonal voice-select button (a nod to the hardware's pads; no
-// logo, no trademark text).
+// logo, no trademark text). v1.1.0: the voice's primary MIDI note
+// number is drawn under the name in small, faint text (set via
+// setNoteText; the editor refreshes it when the note map changes).
 class HexButton final : public juce::Button
 {
 public:
     HexButton() : juce::Button ({}) {}
+    void setNoteText (const juce::String& text) { noteText = text; repaint(); }
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         auto bounds = getLocalBounds().toFloat().reduced (1.5f);
@@ -38,10 +41,24 @@ public:
         g.fillPath (hex);
         g.setColour (juce::Colour (0xff101013));
         g.strokePath (hex, juce::PathStrokeType (1.5f));
+        // Name centred slightly above the middle, note number below
+        // it. The hexagon is 133 x 84, so the two lines (~18 + ~14
+        // px) sit comfortably inside the flat middle band.
+        const auto area = getLocalBounds();
         g.setColour (on ? juce::Colours::white : juce::Colours::lightgrey);
         g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        g.drawFittedText (getButtonText(), getLocalBounds(), juce::Justification::centred, 1);
+        g.drawFittedText (getButtonText(), area.withY (area.getY() + (int) (area.getHeight() * 0.5f) - 19).withHeight (20),
+                          juce::Justification::centred, 1);
+        if (noteText.isNotEmpty())
+        {
+            g.setColour (on ? juce::Colour (0xffd6e9ff) : juce::Colour (0xff8e8e96));
+            g.setFont (juce::FontOptions (10.5f));
+            g.drawFittedText (noteText, area.withY (area.getY() + (int) (area.getHeight() * 0.5f) + 2).withHeight (14),
+                              juce::Justification::centred, 1);
+        }
     }
+private:
+    juce::String noteText;
 };
 
 class ReviDrumVAudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
@@ -57,6 +74,8 @@ private:
     void rebuildPresetMenu(); void refreshPresetSelectionDisplay(); void handlePresetSelection();
     void saveUserPresetFlow(); void deleteUserPresetFlow(); void updateABButtons();
     void selectVoice (int voice);
+    void setNoteMap (int mapIndex);
+    void updateNoteMapDisplay (bool force = false);
     ReviDrumVAudioProcessor& audioProcessor;
     juce::Label titleLabel, presetLabel, versionLabel;
     juce::ComboBox presetBox;
@@ -72,6 +91,11 @@ private:
     SliderWithLabel voiceKnobs[ReviDrumVAudioProcessor::numVoiceParams];
     SliderWithLabel masterSlider, velSensSlider;
     juce::TextButton panicButton { "PANIC" };
+    // Note-map block (v1.1.0): GM/UJAM toggle + faint summary of
+    // the current map, in the master row's empty right area.
+    juce::Label noteMapTitleLabel, noteMapLine1, noteMapLine2, noteMapLine3;
+    juce::TextButton noteMapGMButton { "GM" }, noteMapUJAMButton { "UJAM" };
+    int lastNoteMapDisplayed = -1;
     int selectedVoice = keisoplug::voiceTomLow;
     juce::Rectangle<int> hexPanel, knobPanel, masterPanel;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;

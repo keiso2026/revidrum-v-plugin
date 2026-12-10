@@ -16,7 +16,14 @@
 //   Hex row: 6 buttons x 133 + 5 gaps x 10 = 848 exactly.
 //   Voice knob row: 8 cells x 106 = 848 exactly.
 //   Master row: Master cell 106 + Vel Sens cell 106 + gap 16
-//   + PANIC 110 = 338 <= 848; the rest of the row stays empty.
+//   + PANIC 110 + gap 16 + note-map block 494 = 848 exactly.
+//   Note-map block (v1.1.0, inside the 494 x 118 area): title /
+//   toggle row 22 at the top (title 92 + GM 44 + gap 4 + UJAM 58
+//   = 198 <= 494), then three faint text lines of 18 px each
+//   (22 + 8 + 18 + 2 + 18 + 2 + 18 = 88 <= 118).
+//   Hex buttons are 133 x 84: name (14 pt bold) + note number
+//   (10.5 pt) stack to ~34 px centred, inside the hexagon's flat
+//   middle band - no crowding (checked on the v1.1.0 capture).
 ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
@@ -91,6 +98,31 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     panicButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
     panicButton.onClick = [this] { audioProcessor.requestPanic(); };
     addAndMakeVisible (panicButton);
+    // === Note-map block (v1.1.0): toggle + faint summary ===
+    noteMapTitleLabel.setText ("NOTE MAP", juce::dontSendNotification);
+    noteMapTitleLabel.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    noteMapTitleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffa8a8b0));
+    addAndMakeVisible (noteMapTitleLabel);
+    for (auto* b : { &noteMapGMButton, &noteMapUJAMButton })
+    {
+        b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3a3a40));
+        b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff4da3ff));
+        b->setColour (juce::TextButton::textColourOffId, juce::Colours::lightgrey);
+        b->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (200);
+        addAndMakeVisible (*b);
+    }
+    noteMapGMButton.onClick = [this] { setNoteMap (ReviDrumVAudioProcessor::noteMapGM); };
+    noteMapUJAMButton.onClick = [this] { setNoteMap (ReviDrumVAudioProcessor::noteMapUJAM); };
+    for (auto* l : { &noteMapLine1, &noteMapLine2, &noteMapLine3 })
+    {
+        l->setFont (juce::FontOptions (12.5f));
+        l->setColour (juce::Label::textColourId, juce::Colour (0xff8e8e96));
+        addAndMakeVisible (*l);
+    }
+    noteMapLine3.setText ("MIDI Program Change 0-11 selects presets 001-012", juce::dontSendNotification);
+    updateNoteMapDisplay (true);
     selectVoice (selectedVoice);
     versionLabel.setText ("v" + juce::String (ProjectInfo::versionString), juce::dontSendNotification);
     versionLabel.setFont (juce::FontOptions (11.0f));
@@ -146,7 +178,43 @@ void ReviDrumVAudioProcessorEditor::timerCallback()
     const bool on = audioProcessor.getValueTreeState().getRawParameterValue (ReviDrumVAudioProcessor::bypassParameterID)->load() < 0.5f;
     if (powerToggle.getToggleState() != on) powerToggle.setToggleState (on, juce::dontSendNotification);
     updateABButtons();
+    updateNoteMapDisplay();
     if (currentUserPresetName.isEmpty()) refreshPresetSelectionDisplay();
+}
+void ReviDrumVAudioProcessorEditor::setNoteMap (int mapIndex)
+{
+    if (auto* param = audioProcessor.getValueTreeState().getParameter (ReviDrumVAudioProcessor::noteMapParameterID))
+    { param->beginChangeGesture(); param->setValueNotifyingHost (param->convertTo0to1 ((float) mapIndex)); param->endChangeGesture(); }
+    updateNoteMapDisplay (true);
+}
+void ReviDrumVAudioProcessorEditor::updateNoteMapDisplay (bool force)
+{
+    const int map = audioProcessor.getNoteMap();
+    if (! force && map == lastNoteMapDisplayed) return;
+    lastNoteMapDisplayed = map;
+    noteMapGMButton.setToggleState (map == ReviDrumVAudioProcessor::noteMapGM, juce::dontSendNotification);
+    noteMapUJAMButton.setToggleState (map == ReviDrumVAudioProcessor::noteMapUJAM, juce::dontSendNotification);
+    // Hex buttons: primary note number under the voice name.
+    // Summary block: every voice with all of its note numbers.
+    static const char* shortNames[keisoplug::numDrumVoices] = { "KICK", "SNARE", "TOM H", "TOM M", "TOM L", "HAT" };
+    auto notesText = [map] (int voice)
+    {
+        juce::String s;
+        for (int n : ReviDrumVAudioProcessor::notesForVoice (voice, map))
+        { if (s.isNotEmpty()) s += "/"; s += juce::String (n); }
+        return s;
+    };
+    for (int v = 0; v < keisoplug::numDrumVoices; ++v)
+    {
+        const auto notes = ReviDrumVAudioProcessor::notesForVoice (v, map);
+        voiceButtons[v].setNoteText (notes.isEmpty() ? juce::String() : "NOTE " + juce::String (notes.getFirst()));
+    }
+    noteMapLine1.setText (juce::String (shortNames[0]) + " " + notesText (0) + "      "
+                        + shortNames[1] + " " + notesText (1) + "      "
+                        + shortNames[2] + " " + notesText (2), juce::dontSendNotification);
+    noteMapLine2.setText (juce::String (shortNames[3]) + " " + notesText (3) + "      "
+                        + shortNames[4] + " " + notesText (4) + "      "
+                        + shortNames[5] + " " + notesText (5), juce::dontSendNotification);
 }
 namespace { constexpr int userPresetIdBase = 1000; constexpr int saveActionId = 9001; constexpr int deleteActionId = 9002; }
 void ReviDrumVAudioProcessorEditor::rebuildPresetMenu()
@@ -265,5 +333,19 @@ void ReviDrumVAudioProcessorEditor::resized()
     }
     masterRow.removeFromLeft (16);
     panicButton.setBounds (masterRow.removeFromLeft (110).withHeight (40).withY (masterRow.getY() + 39));
+    // Note-map block: the remaining 494 x 118 of the master row.
+    masterRow.removeFromLeft (16);
+    auto mapArea = masterRow;
+    auto mapTop = mapArea.removeFromTop (22);
+    noteMapTitleLabel.setBounds (mapTop.removeFromLeft (92));
+    noteMapGMButton.setBounds (mapTop.removeFromLeft (44));
+    mapTop.removeFromLeft (4);
+    noteMapUJAMButton.setBounds (mapTop.removeFromLeft (58));
+    mapArea.removeFromTop (8);
+    noteMapLine1.setBounds (mapArea.removeFromTop (18));
+    mapArea.removeFromTop (2);
+    noteMapLine2.setBounds (mapArea.removeFromTop (18));
+    mapArea.removeFromTop (2);
+    noteMapLine3.setBounds (mapArea.removeFromTop (18));
     versionLabel.setBounds (getWidth() - 8 - 70, getHeight() - 16, 70, 14);
 }

@@ -4,8 +4,9 @@
 // =====================================================================
 // ReviDrum V processor. Common parts (snapshots, A/B, state, bypass
 // crossfade) follow the shared template; the PLUGIN-SPECIFIC parts
-// are the parameter layout, the factory preset values, the fixed
-// MIDI map handling and pushing parameters into the drum engine.
+// are the parameter layout, the factory preset values, the
+// switchable MIDI note maps (GM / UJAM, v1.1.0) and pushing
+// parameters into the drum engine.
 // =====================================================================
 
 namespace
@@ -96,19 +97,54 @@ juce::String ReviDrumVAudioProcessor::voiceDisplayName (int voice)
     static const char* names[keisoplug::numDrumVoices] = { "Kick", "Snare", "Tom High", "Tom Mid", "Tom Low", "Hi-Hat" };
     return names[juce::jlimit (0, keisoplug::numDrumVoices - 1, voice)];
 }
-int ReviDrumVAudioProcessor::voiceForNote (int noteNumber, bool& openHat)
+int ReviDrumVAudioProcessor::voiceForNote (int noteNumber, bool& openHat, int noteMap)
 {
     openHat = false;
+    if (noteMap == noteMapUJAM)
+    {
+        // UJAM map (SPEC 3.5, v1.1.0): like GM except the toms sit
+        // on consecutive notes - Low 41, Mid 43, High 45. Notes
+        // 47 / 48 / 50 trigger nothing in this map.
+        switch (noteNumber)
+        {
+            case 35: case 36: return keisoplug::voiceKick;
+            case 38: case 40: return keisoplug::voiceSnare;
+            case 45: return keisoplug::voiceTomHigh;
+            case 43: return keisoplug::voiceTomMid;
+            case 41: return keisoplug::voiceTomLow;
+            case 42: return keisoplug::voiceHat;
+            case 46: openHat = true; return keisoplug::voiceHat;
+            default: return -1;
+        }
+    }
+    // GM map (SPEC 3.5, v1.1.0): every drum has its main note plus
+    // the usual GM alternate (kick 35, snare 40, floor/mid/high
+    // tom pairs).
     switch (noteNumber)
     {
-        case 36: return keisoplug::voiceKick;
-        case 38: return keisoplug::voiceSnare;
-        case 48: return keisoplug::voiceTomHigh;
-        case 45: return keisoplug::voiceTomMid;
-        case 41: return keisoplug::voiceTomLow;
+        case 35: case 36: return keisoplug::voiceKick;
+        case 38: case 40: return keisoplug::voiceSnare;
+        case 48: case 50: return keisoplug::voiceTomHigh;
+        case 45: case 47: return keisoplug::voiceTomMid;
+        case 41: case 43: return keisoplug::voiceTomLow;
         case 42: return keisoplug::voiceHat;
         case 46: openHat = true; return keisoplug::voiceHat;
         default: return -1;
+    }
+}
+
+juce::Array<int> ReviDrumVAudioProcessor::notesForVoice (int voice, int noteMap)
+{
+    const bool ujam = noteMap == noteMapUJAM;
+    switch (voice)
+    {
+        case keisoplug::voiceKick:    return { 35, 36 };
+        case keisoplug::voiceSnare:   return { 38, 40 };
+        case keisoplug::voiceTomHigh: return ujam ? juce::Array<int> { 45 } : juce::Array<int> { 48, 50 };
+        case keisoplug::voiceTomMid:  return ujam ? juce::Array<int> { 43 } : juce::Array<int> { 45, 47 };
+        case keisoplug::voiceTomLow:  return ujam ? juce::Array<int> { 41 } : juce::Array<int> { 41, 43 };
+        case keisoplug::voiceHat:     return { 42, 46 };
+        default:                      return {};
     }
 }
 
@@ -120,11 +156,15 @@ ReviDrumVAudioProcessor::ReviDrumVAudioProcessor()
     masterParameter = apvts.getRawParameterValue (masterParameterID);
     velSensParameter = apvts.getRawParameterValue (velSensParameterID);
     presetParameter = apvts.getRawParameterValue (presetParameterID);
+    noteMapParameter = apvts.getRawParameterValue (noteMapParameterID);
     for (int v = 0; v < keisoplug::numDrumVoices; ++v)
         for (int i = 0; i < numVoiceParams; ++i)
             voiceParameters[v][i] = apvts.getRawParameterValue (voiceParamID (v, i));
 }
-ReviDrumVAudioProcessor::~ReviDrumVAudioProcessor() = default;
+ReviDrumVAudioProcessor::~ReviDrumVAudioProcessor()
+{
+    cancelPendingUpdate();   // AsyncUpdater: no callback after destruction
+}
 
 juce::AudioProcessorValueTreeState::ParameterLayout ReviDrumVAudioProcessor::createParameterLayout()
 {
@@ -164,11 +204,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReviDrumVAudioProcessor::cre
 
     // Factory preset selector. The editor reads these names back from
     // this parameter, so this list is the single source of truth.
+    // v1.1.0: display names carry their MIDI program number as an
+    // "NNN: " prefix (program change 0 selects "001: ...", etc.).
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { presetParameterID, 1 }, "Preset", juce::StringArray {
-        "Prototype 2026", "Classic 81", "Deep Pew", "Tight Studio",
-        "Big Ballad", "Electro Disco", "Loose & Dark", "All Noise",
-        "Sub Kick", "Minimal Electro", "Timpani Toms", "Init Kit"
+        "001: Prototype 2026", "002: Classic 81", "003: Deep Pew", "004: Tight Studio",
+        "005: Big Ballad", "006: Electro Disco", "007: Loose & Dark", "008: All Noise",
+        "009: Sub Kick", "010: Minimal Electro", "011: Timpani Toms", "012: Init Kit"
     }, 0));
+
+    // Note Map (v1.1.0, append-only - added after every v1.0
+    // parameter, no existing ID changed). A global setting: it is
+    // persisted in the plugin state but deliberately EXCLUDED from
+    // preset / snapshot application (see captureParameterSnapshot).
+    layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { noteMapParameterID, 1 }, "Note Map",
+        juce::StringArray { "GM", "UJAM" }, noteMapGM));
     return layout;
 }
 
@@ -181,20 +230,24 @@ void ReviDrumVAudioProcessor::setParameterValue (const juce::String& id, float v
     if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v));
 }
 
-// Snapshots cover EVERY parameter except the preset selector, so the
-// per-voice parameters are included automatically.
+// Snapshots cover EVERY parameter except the preset selector and
+// the Note Map, so the per-voice parameters are included
+// automatically. The Note Map is a global setting (v1.1.0): factory
+// presets, user presets and A/B switching must never change it, so
+// it is excluded here at capture time AND skipped again at apply
+// time (in case a snapshot from elsewhere ever contained it).
 keisoplug::ParameterSnapshot ReviDrumVAudioProcessor::captureParameterSnapshot()
 {
     keisoplug::ParameterSnapshot s; s.initialised = true;
     for (auto* p : getParameters()) if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
-    { if (rp->paramID == presetParameterID) continue; s.values[rp->paramID] = rp->convertFrom0to1 (rp->getValue()); }
+    { if (rp->paramID == presetParameterID || rp->paramID == noteMapParameterID) continue; s.values[rp->paramID] = rp->convertFrom0to1 (rp->getValue()); }
     return s;
 }
 void ReviDrumVAudioProcessor::applyParameterSnapshot (const keisoplug::ParameterSnapshot& s)
 {
     if (! s.initialised) return;
     for (auto* p : getParameters()) if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
-    { auto it = s.values.find (rp->paramID); if (it != s.values.end()) rp->setValueNotifyingHost (rp->convertTo0to1 (it->second)); }
+    { if (rp->paramID == noteMapParameterID) continue; auto it = s.values.find (rp->paramID); if (it != s.values.end()) rp->setValueNotifyingHost (rp->convertTo0to1 (it->second)); }
 }
 void ReviDrumVAudioProcessor::setActiveABSlot (int slot) { slot = juce::jlimit (0, 1, slot); if (slot == activeABSlot) return; auto cur = captureParameterSnapshot(); (activeABSlot == 0 ? abSlotA : abSlotB) = cur; activeABSlot = slot; auto& inc = (slot == 0 ? abSlotA : abSlotB); if (! inc.initialised) inc = cur; else applyParameterSnapshot (inc); }
 void ReviDrumVAudioProcessor::copyABSlotAToB() { if (activeABSlot == 0 || ! abSlotA.initialised) abSlotA = captureParameterSnapshot(); abSlotB = abSlotA; }
@@ -205,6 +258,32 @@ void ReviDrumVAudioProcessor::applyPresetIfChanged()
 {
     const int p = (int) presetParameter->load(); if (lastPreset < 0) { lastPreset = p; return; } if (p == lastPreset) return; lastPreset = p;
     applyFactoryPreset (p);
+}
+
+// MIDI program change -> factory preset (v1.1.0). Threading route:
+// processBlock (audio thread) ONLY writes the program number to
+// the pendingProgram atomic and calls triggerAsyncUpdate(), which
+// is documented as safe to call from any thread. The actual preset
+// change happens here, on the message thread, by setting the
+// preset CHOICE parameter with setValueNotifyingHost - exactly
+// what the editor's preset menu does. The next processBlock then
+// applies the values through the usual applyPresetIfChanged() /
+// applyFactoryPreset() path, so a program change is
+// indistinguishable from a menu selection (GUI selector, state
+// and parameters all stay in sync). Programs 0..11 select factory
+// presets 001..012; 12..127 are ignored. User presets have no
+// program numbers. The Note Map is not touched.
+void ReviDrumVAudioProcessor::applyPendingProgramChange()
+{
+    const int prog = pendingProgram.exchange (-1);
+    if (prog < 0 || prog > 11)
+        return;
+    if (auto* p = apvts.getParameter (presetParameterID))
+        p->setValueNotifyingHost (p->convertTo0to1 ((float) prog));
+}
+void ReviDrumVAudioProcessor::handleAsyncUpdate()
+{
+    applyPendingProgramChange();
 }
 
 // =====================================================================
@@ -411,6 +490,7 @@ void ReviDrumVAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
         return;
 
     smoothedBypassGain.setTargetValue (bypassParameter->load() > 0.5f ? 0.0f : 1.0f);
+    const int noteMap = (int) noteMapParameter->load();
 
     int pos = 0;
     for (const auto metadata : midiMessages)
@@ -422,9 +502,16 @@ void ReviDrumVAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
         if (msg.isNoteOn())
         {
             bool openHat = false;
-            const int voice = voiceForNote (msg.getNoteNumber(), openHat);
+            const int voice = voiceForNote (msg.getNoteNumber(), openHat, noteMap);
             if (voice >= 0)
                 dsp.trigger (voice, msg.getFloatVelocity(), openHat);
+        }
+        else if (msg.isProgramChange())
+        {
+            // Audio thread: record only. The preset is applied on
+            // the message thread (applyPendingProgramChange).
+            pendingProgram.store (msg.getProgramChangeNumber());
+            triggerAsyncUpdate();
         }
         else if (msg.isController()
                  && (msg.getControllerNumber() == 120 || msg.getControllerNumber() == 123))
