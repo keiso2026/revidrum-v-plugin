@@ -12,9 +12,18 @@ v1.1.0 (section 10): three changes requested by the user on
 2026-12-10 - note numbers visible in the GUI, preset switching
 by MIDI program change with numbered preset names, and a
 switchable GM / UJAM note map. Source implementation COMPLETE
-(2026-12-10, see PROGRESS.md). The v1.1.0 Mac build (including
-any GitHub upload) has NOT started and must NOT start until the
-user gives a separate instruction.
+(2026-12-10, see PROGRESS.md) and Mac-built the same day
+(Actions run #5, Success; vtool Intel 10.13 / Apple
+Silicon 11.0).
+v1.2.0 (section 11): six further user requests from 2026-12-10
+- semi-open hi-hat, two independent snares, a rimshot voice, a
+synthesized cymbal voice, hex pads that preview on click and
+light up while their voice sounds, and the smaller/quieter
+PANIC button carried over from the v1.1.0 pending list. Source
+implementation COMPLETE (2026-12-10, see PROGRESS.md). The
+v1.2.0 Mac build (including any GitHub upload) has NOT started
+and must NOT start until the user gives a separate
+instruction.
 Date: 2026-12-10
 Basis: Simmons SDS-V (SDS5, 1981) owner's / service documentation
 and published technical descriptions of the modules. Behavioural
@@ -91,11 +100,14 @@ MIDI note (fixed map, sec. 3.5) + velocity
         |              |  modulates VCO pitch (start = Pitch x
         |              |  2^(Bend/12)) and noise brightness
         v              v
-  Tone VCO (sine + 0.18 x 2nd harmonic, phase-continuous)
+  Tone VCO (variable triangle, phase-continuous; v1.2.0:
+        gentle velocity-dependent soft clipping + fixed
+        6.5 kHz bandwidth-limit lowpass - section 11 H)
         |
   Noise gen (deterministic per-voice seed) -> 2x 2-pole
         lowpass in series (SSM2044-style 4-pole approx.),
-        cutoff = Noise Tone, sweeping down with the envelope
+        cutoff = Noise Tone, per-card sweep behaviour
+        (section 3.3)
         |
   Click: 3 ms highpassed noise burst, own level
         |
@@ -120,7 +132,8 @@ MIDI note (fixed map, sec. 3.5) + velocity
   resumes from the current envelope level and does NOT reset
   the oscillator phase (standing rule - no head click).
 - Voices are monophonic per drum (a drum cannot overlap
-  itself) and polyphonic across drums: max 6 voices sounding.
+  itself) and polyphonic across drums: max 9 voices sounding
+  (v1.2.0; six in v1.0).
 
 ### 3.1 Tone / Bend
 - Pitch is the SETTLED pitch (after the bend has fallen), in
@@ -128,6 +141,14 @@ MIDI note (fixed map, sec. 3.5) + velocity
   nearest note name for tuning by ear.
 - Bend range 0 to +24 semitones (downward only, as hardware).
   Bend time is fixed at tau = 0.55 x Decay (decision 4).
+- v1.2.0 hardware character (section 11 H): the oscillator is
+  a variable triangle (not a sine) with circuit soft clipping
+  and bandwidth limiting, and every drum trigger adds the
+  trigger circuit's attack pulse - a pitch blip of about
+  19 ms (tau ~6 ms), up to +3 octaves at maximum, scaled by
+  velocity (internal depths: kick/toms +24 st, snare family
+  and rim +36 st at velocity 1.0). It thickens the attack;
+  the settled pitch is unaffected.
 
 ### 3.2 Noise / filter
 - One noise source per voice, re-seeded deterministically per
@@ -146,6 +167,18 @@ MIDI note (fixed map, sec. 3.5) + velocity
 | Tom H/M/L | 0.7 x | identical circuit, only Pitch range differs |
 | Hi-Hat | - (no tone) | noise only, highpassed; see decision 2 |
 
+Filter / modulation character per card (v1.2.0, from the
+published SDS-V card settings in the Aly James Lab VSDSX
+manual, reverse-engineered from real hardware - see section
+11 H):
+
+| Card | Filter sweep | Resonance | Noise modulation |
+|---|---|---|---|
+| Bass / Toms | 75 % (cutoff sweeps down with the envelope; implemented as the 0.15 + 0.85 x env^0.35 curve) | none (R = 0.707) | none |
+| Snare (and Snare 2) | 0 % (cutoff constant over the decay, modulation aside) | Q approx. 60 % (implemented as TPT R = 0.30, approx. Q 1.7) | the voice's own filtered noise modulates the VCO frequency AND the filter cutoff, depth ~50 % on hard hits (R26), near zero on soft hits |
+| Rimshot | plain module character (swept, no resonance) | none | none - deliberately kept clean/short |
+| Hi-Hat | - | - | - |
+
 ### 3.4 Velocity behaviour (hardware style, decision 5)
 - Level: velocity^1.2.
 - Bend depth (Kick/Toms): scaled 0.35..1.0 by velocity.
@@ -163,27 +196,38 @@ is persisted in the plugin state, and is NOT changed by
 factory presets, user presets, A/B switching or program
 changes (it is excluded from the snapshot system).
 
-GM map:
+GM map (v1.2.0 additions marked *):
 | Notes | Voice |
 |---|---|
 | 35, 36 | Kick |
-| 38, 40 | Snare |
+| 37 | Rimshot * |
+| 38 | Snare |
+| 40 | Snare 2 * (an independent voice since v1.2.0; in v1.1 it was a Snare alternate) |
 | 48, 50 | Tom High |
 | 45, 47 | Tom Mid |
 | 41, 43 | Tom Low |
 | 42 | Hi-Hat Closed |
-| 46 | Hi-Hat Open (chokes Closed and vice versa) |
+| 44 | Hi-Hat Semi-open * |
+| 46 | Hi-Hat Open (42/44/46 choke each other) |
+| 49 | Cymbal Crash * |
+| 51 | Cymbal Ride * |
 
-UJAM map (like GM except the toms: consecutive 41/43/45):
+UJAM map (like GM except the toms: consecutive 41/43/45;
+all v1.2.0 additions are the same as GM):
 | Notes | Voice |
 |---|---|
 | 35, 36 | Kick |
-| 38, 40 | Snare |
+| 37 | Rimshot * |
+| 38 | Snare |
+| 40 | Snare 2 * |
 | 45 | Tom High |
 | 43 | Tom Mid |
 | 41 | Tom Low |
 | 42 | Hi-Hat Closed |
-| 46 | Hi-Hat Open (chokes Closed and vice versa) |
+| 44 | Hi-Hat Semi-open * |
+| 46 | Hi-Hat Open (42/44/46 choke each other) |
+| 49 | Cymbal Crash * |
+| 51 | Cymbal Ride * |
 In UJAM mode notes 47, 48 and 50 trigger nothing.
 Notes outside the active map are ignored. Note-off is ignored
 (one-shot voices, as on the hardware). A PANIC button stops
@@ -428,3 +472,139 @@ day. Sections 3.5, 5 and 6 above already include them.
 State compatibility: no existing parameter ID, plugin code or
 bundle ID changed; v1.0 projects load with the Note Map at its
 GM default, which covers every note the v1.0 map used.
+
+## 11. v1.2.0 changes (user-requested, 2026-12-10)
+
+Requested after the v1.1.0 delivery; implemented the same day.
+Sections 3.5 above already includes the new maps.
+
+A. Semi-open hi-hat (note 44, both maps): the hat voice gains
+   a third articulation between Closed (42) and Open (46).
+   Decay = the Decay knob x 4 (Closed x 1, Open x 12; defaults
+   0.05 s -> 0.20 s semi-open -> 0.60 s open). All three
+   articulations share the single hat voice, so each chokes
+   the others. The GUI summary shows "HAT 42/44/46"; the hex
+   pad's primary note stays 42.
+B. Two independent snares: note 38 = Snare, note 40 = Snare 2,
+   now SEPARATE voices with separate full parameter sets
+   (append-only parameters "snare2*"; no existing parameter ID
+   changed). They can sound simultaneously. Snare 2 defaults
+   to a tighter, slightly higher variant of the Snare: Pitch
+   210 Hz, Bend 3 st, Decay 0.09 s, Noise Tone 6500 Hz,
+   Noise/Tone 72 %, Click 70 %, Level 0 dB, Pan C (the Snare
+   with Pitch 185 Hz / Decay 0.11 s).
+C. Rimshot voice (note 37, both maps; the GM side-stick
+   position): a separate voice with its own parameter set
+   ("rim*"), using the snare-type engine character. FACTUAL
+   NOTE: the original SDS-V had NO rimshot - its pads were
+   single-zone and no module offered one (a rim-triggered
+   snare arrived only on the later SDS9, with samples). This
+   voice is an addition, not a model of an SDS-V module.
+   Defaults: Pitch 320 Hz (range 100..800), Bend 0 st,
+   Decay 0.05 s, Noise Tone 5000 Hz, Noise/Tone 45 %,
+   Click 100 %, Level 0 dB, Pan C.
+D. Synthesized cymbal voice (notes 49 = Crash, 51 = Ride,
+   both maps): ONE voice, two articulations sharing it (each
+   chokes the other, like the hat). FACTUAL NOTE: the SDS-V's
+   optional cymbal module was SAMPLE-based (EPROM); this
+   cymbal is fully synthesized - an addition in the same
+   spirit, not a model of that module. Engine: six inharmonic
+   partials (ratios 1.00 / 1.34 / 1.65 / 2.14 / 2.91 / 3.90 of
+   the base, amps 1.00 / 0.72 / 0.56 / 0.42 / 0.30 / 0.20,
+   per-partial decay ratios 1.00 / 0.82 / 0.66 / 0.50 / 0.36 /
+   0.25) plus highpassed noise. Knob mapping: Pitch = cluster
+   base frequency (150..800 Hz, default 330 Hz), Bend =
+   slight downward drift of the partials (default 2 st),
+   Decay = envelope time (default 1.20 s), Noise Tone =
+   noise highpass cutoff (default 7000 Hz), Noise/Tone =
+   partials/noise balance (default 50 %), Click = attack
+   burst (default 60 %). Per the user's explicit request the
+   articulations differ in PITCH, not only decay: Crash =
+   pitch x 0.80 and decay x 1.00, Ride = pitch x 1.30 and
+   decay x 0.65, relative to the knob values.
+E. Hex pads: preview + activity highlight. Clicking a pad
+   still selects the voice for editing AND triggers a preview
+   at velocity 0.85 (default articulation: hat = Closed,
+   cymbal = Crash). The editor stores the request in an
+   atomic; processBlock consumes it at the START of the next
+   block (block granularity, not sample-accurate - it answers
+   a mouse click). A preview is not MIDI, is never recorded,
+   and changes no parameter or preset state; it works in the
+   standalone and in a DAW alike. While a voice sounds (DAW
+   MIDI or preview), its pad lights up: the DSP writes a
+   per-voice activity level (peak output, ~120 ms decay) to
+   atomics and the editor polls them on its 30 Hz timer.
+   Visual scheme: selected = solid blue fill (unchanged);
+   activity = warm amber overlay following the level plus an
+   amber glow border - a selected pad keeps its blue fill and
+   gains only the border, so the two states stay distinct.
+   The capture tool renders the idle state; the highlight is
+   verified in code and by the activity DSP tests.
+F. Layout: nine pads in ONE row in the same 880 x 480 window
+   (9 x 88 + 8 x 7 = 848). Labels are 12 pt bold, up to two
+   lines ("SNARE 2" wraps). The note-map summary is three
+   lines in pad order ("KICK 35/36   SNARE 38   SNARE 2 40" /
+   "RIM 37   TOM H ...   TOM M ..." / "TOM L ...   HAT
+   42/44/46   CYMBAL 49/51") above the program-change note.
+   The PANIC button is now 64 x 26 in a muted dark red-grey
+   (the pending request from the v1.1.0 list, done here).
+G. Presets: the 12 factory presets keep names, order and
+   program-change behaviour; each now also sets Snare 2, Rim
+   and Cymbal in its character (values in the source's preset
+   table; e.g. Minimal Electro mutes all three, Sub Kick puts
+   them at -6/-9/-9 dB, Big Ballad gives the cymbal a 1.5 s
+   decay). Preset 001 keeps its six original voices' values
+   EXACTLY and uses the documented defaults for the three new
+   voices. User presets saved under v1.1.0 lack the new
+   parameters; loading one leaves the new voices at their
+   current values (the snapshot system only applies the keys
+   a file contains) - append-only, no migration code.
+H. Hardware character (user-approved addition, 2026-12-10;
+   internal per-card behaviour - NO new knobs, no GUI
+   change). Basis: the SDS-V card settings published in the
+   Aly James Lab VSDSX manual (reverse-engineered from real
+   hardware):
+   - Tone waveform: the hardware tone oscillator is a
+     variable TRIANGLE, not a sine. The tone branch is now a
+     triangle through gentle soft clipping (the circuit's
+     harmonics; harder hits clip more, drive 1.2 + 2.0 x
+     velocity level, tanh-normalised) and a fixed one-pole
+     lowpass at 6.5 kHz (op-amp bandwidth limit). Applies to
+     Kick / Snare / Snare 2 / Rim / Toms; the hat stays
+     noise-only and the cymbal keeps its partial-cluster
+     engine. The fundamental (and therefore all pitch tests)
+     is unchanged.
+   - Attack pulse: the trigger circuit sends a short pitch
+     pulse at the hit - about 19 ms long, up to +3 octaves
+     at maximum, amount velocity-dependent. Implemented as
+     an extra pitch envelope: offset = depth x shaped
+     velocity, decaying with tau ~6 ms (gone by ~19 ms).
+     Internal depths at velocity 1.0: Snare / Snare 2 / Rim
+     +36 st, Kick / Toms +24 st. It thickens the attack; it
+     is not audible as a pitch change and does not move the
+     settled pitch (verified by test).
+   - Snare card (Snare and Snare 2 only): (1) Modulation -
+     the voice's own lowpassed noise modulates the VCO
+     frequency and the noise-filter cutoff, depth ~50 % on
+     hard hits (card R26), scaling with velocity squared so
+     soft hits stay clean; the tone turns raspy / doubled
+     rather than a clean pitch fall. (2) Resonance - the
+     noise lowpass carries a resonant peak (card Q ~60 %;
+     implemented as JUCE TPT R = 0.30, approx. Q 1.7) on
+     both cascade sections. (3) No sweep - the card's
+     filter sweep is 0 %, so (modulation aside) the noise
+     cutoff stays constant over the decay; the noise decay
+     ratio stays 1.6 x. Section 3.3's table was updated
+     accordingly (bass/toms keep the ~75 % sweep, no
+     resonance, no modulation).
+   - Rimshot exception: the Rim keeps the PLAIN module
+     character - swept plain lowpass, no resonance and NO
+     noise modulation - so it stays clean and short. It
+     does get the triangle tone and the attack pulse.
+   Factory preset VALUES are unchanged by H (it is engine
+   character, not settings); preset 001's six original
+   voices keep their knob values exactly.
+
+State compatibility: no existing parameter ID, plugin code or
+bundle ID changed; the new voices' parameters are appended
+("snare2*", "rim*", "cymbal*").

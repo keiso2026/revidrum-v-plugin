@@ -251,3 +251,186 @@ SPEC.md amended (sections 3.5 / 5 / 6 + new section 10).
   the Mac build have NOT started; they wait for a separate
   user instruction. DAW check of v1.0.0 was also still
   outstanding when these changes were requested.
+
+## Pending for the next update (user request, 2026-12-10)
+- PANIC button is too conspicuous: make it noticeably smaller
+  (and visually quieter) in the master row. The user said this
+  can wait until the next update - do NOT rebuild solely for it.
+  The note-map block in the bottom-right has room to spare if
+  the layout needs the space.
+  -> DONE in v1.2.0 (see the entry below): PANIC is now
+  64 x 26 in a muted dark red-grey.
+
+## 2026-12-10 - Mac build v1.1.0 SUCCESS
+- User instructed the build. 12 v1.1.0 files uploaded to
+  keiso2026/revidrum-v-plugin via the browser route (4 commits;
+  CaptureMain.cpp unchanged from v1.0.0, no diff).
+- Final Actions run #5: Success. Artifact ReviDrumV-macOS
+  (12.7 MB) contains "ReviDrum V.vst3" and "ReviDrum V.component".
+- vtool minimum macOS: VST3 and AU both Intel 10.13 /
+  Apple Silicon 11.0 (all values read).
+- Note: the uploaded PROGRESS.md predates the "Pending for the
+  next update" entry (PANIC button smaller) recorded locally the
+  same day; that entry lives in the local PROGRESS.md and in the
+  user's memory, and must be included in the next upload.
+- DAW check by the user is still outstanding.
+
+## 2026-12-10 - v1.2.0 source implementation (user requests of 2026-12-10 13:05-13:25 + hardware character approved the same day)
+
+Implemented A-H of SPEC section 11. Linux Release build OK;
+full DSP test suite 116 checks, 0 failures (test.log). UI
+capture regenerated and visually verified (see below). GitHub
+upload and Mac build have NOT started - separate instruction
+required, as always.
+
+### A. Semi-open hi-hat (note 44, both maps)
+- Third articulation of the single hat voice: decay x 4
+  (Closed x 1 = 0.05 s, Semi x 4 = 0.20 s, Open x 12 = 0.60 s
+  at the default knob). All three articulations choke each
+  other (same voice).
+- Measured -40 dB times at defaults: closed 0.030 s, semi
+  0.125 s, open 0.370 s (strictly ordered, as specified; the
+  shaped envelope reaches -40 dB before the nominal decay
+  time, same behaviour as the v1.0 voices). Semi choked by a
+  following closed hit verified (RMS 60-80 ms after = 0).
+- GUI summary "HAT 42/44/46"; hex primary note stays 42.
+
+### B. Two independent snares
+- 38 = SNARE, 40 = SNARE 2: separate voices, separate full
+  parameter sets (append-only "snare2*" IDs; no existing ID
+  changed). Snare 2 defaults: Pitch 210 Hz, Bend 3 st,
+  Decay 0.09 s, Noise Tone 6500 Hz, Noise/Tone 72 %,
+  Click 70 %, Level 0 dB, Pan C.
+- Tests: with Snare at 185 Hz and Snare 2 set to 320 Hz, the
+  renders measure FFT 187.5 Hz (note 38) and 316.4 Hz
+  (note 40); sounding together, the energy is 395.66 vs the
+  sum of the separate energies 386.85 (ratio 1.02 - they
+  overlap and add).
+
+### C. Rimshot (note 37, both maps) - ADDITION, not in the SDS-V
+- Own voice/params ("rim*"), snare-type engine. Defaults:
+  Pitch 320 Hz (range 100-800), Bend 0, Decay 0.05 s, Noise
+  Tone 5000 Hz, Noise/Tone 45 %, Click 100 %, Level 0 dB,
+  Pan C. Measured default -40 dB time 0.045 s (< 0.15 s).
+  Note 37 triggers only the rim voice (others silent).
+
+### D. Synthesized cymbal (49 = Crash, 51 = Ride, both maps)
+- One voice, two articulations choking each other. The
+  original SDS-V cymbal module was sample-based (EPROM);
+  this one is synthesized (SPEC section 11 D).
+- Engine: 6 inharmonic partials, ratios 1.00 / 1.34 / 1.65 /
+  2.14 / 2.91 / 3.90, amps 1.00 / 0.72 / 0.56 / 0.42 / 0.30 /
+  0.20, per-partial decay ratios 1.00 / 0.82 / 0.66 / 0.50 /
+  0.36 / 0.25, plus highpassed noise (2x HP cascade).
+- Knobs: Pitch = cluster base 150-800 Hz (default 330),
+  Bend = downward partial drift (default 2 st), Decay
+  (default 1.20 s), Noise Tone = noise HP cutoff (default
+  7000 Hz), Noise/Tone (default 50 %), Click (default 60 %).
+- Articulation ratios (user-specified: pitch differs, not
+  only decay): Crash pitch x 0.80 / decay x 1.00; Ride
+  pitch x 1.30 / decay x 0.65.
+- Measured (partials-only renders for the centroid, because
+  the shared HP noise is identical for both and sits at
+  ~11 kHz): crash centroid 450 Hz, ride centroid 673 Hz
+  (ride measurably higher). -40 dB times at defaults:
+  crash 1.035 s, ride 0.680 s.
+
+### E. Hex pads: preview + activity highlight
+- Click = select + preview at velocity 0.85 (Hat -> Closed,
+  Cymbal -> Crash). Path: editor sets an atomic request on
+  the processor; processBlock consumes it at the START of
+  the next block (block granularity, documented in SPEC).
+  Not MIDI, never recorded, touches no parameter/preset
+  state (tested: preview sounds with no MIDI input; preset
+  state unchanged).
+- Activity: per-voice atomic peak level from the audio
+  thread (block peak, ~120 ms decay); editor polls at 30 Hz.
+  Visual scheme: selected = solid blue fill (unchanged);
+  activity = amber overlay (alpha follows level) + amber
+  glow border; a selected pad keeps the blue fill and gains
+  only the border. The capture tool renders the idle state,
+  so the highlight is verified in code + the activity tests:
+  level 0 before a trigger, 0.602 during a kick hit, 0.00000
+  after 3 s of decay.
+
+### F. Layout (880 x 480 unchanged)
+- Nine pads in ONE row: 9 x 88 + 8 x 7 = 848 px. Display
+  order: KICK, SNARE, SNARE 2, RIM, TOM H, TOM M, TOM L,
+  HAT, CYMBAL. Labels 12 pt bold (SNARE 2 fits on one line
+  at this size), note numbers 9.5 pt.
+- PANIC (the pending v1.1.0 request): now 64 x 26, muted
+  dark red-grey (0xff4a3436) with softened text - DONE.
+- Note-map block: 3 summary lines in pad order (KICK 35/36 /
+  SNARE 38 / SNARE 2 40; RIM 37 / TOM H 48/50 / TOM M 45/47;
+  TOM L 41/43 / HAT 42/44/46 / CYMBAL 49/51) + the
+  program-change line.
+- UI capture verdict (ui-capture.png, sha256 be7bd064...):
+  9 hexagons with readable labels and note numbers, no
+  clipping or overlap, small quiet PANIC, updated note-map
+  block, preset "001: Prototype 2026", version label
+  v1.2.0. (First capture attempt rendered a stale v1.1.0
+  image - the known trap from the v1.1.0 entry; the file was
+  deleted, the capture re-run, and the checksum verified
+  before reading.)
+
+### G. Presets
+- 12 factory presets keep names/order/program behaviour;
+  each extended with Snare 2 / Rim / Cymbal values in
+  character (e.g. Minimal Electro mutes all three at
+  -60 dB, Sub Kick -6/-9/-9 dB, Big Ballad cymbal decay
+  1.5 s). Preset 001 keeps its six original voices' values
+  EXACTLY and uses the documented defaults for the new
+  voices. v1.1.0 user presets load leaving the new voices
+  at current values (missing-key behaviour, no migration).
+
+### H. Hardware character (user-approved addition, 2026-12-10)
+Basis: the SDS-V card settings published in the Aly James
+Lab VSDSX manual (reverse-engineered from real hardware).
+Internal per-card behaviour only - no new knobs, no GUI
+change, no factory preset value changes.
+- Tone: variable TRIANGLE (was sine + 0.18 x 2nd harmonic)
+  through gentle soft clipping (tanh, drive 1.2 + 2.0 x
+  velocity level, so hard hits grow harmonics) and a fixed
+  one-pole 6.5 kHz lowpass (op-amp bandwidth limit). All
+  drum voices; hat stays noise-only; cymbal unchanged.
+  Fundamental unchanged - all pitch/FFT tests pass as before
+  (Tom Low 175.8 -> 108.4 Hz fall, Kick 105.5 -> 55.7 Hz).
+- Attack pulse: extra pitch envelope at trigger, offset =
+  depth x shaped velocity, tau ~6 ms (gone by ~19 ms).
+  Depths at velocity 1.0: Snare / Snare 2 / Rim +36 st,
+  Kick / Toms +24 st. Test (via the internal hook
+  attackPulseEnabled): max |difference| in the first 19 ms
+  = 1.131; first-10 ms spectral peak 188 Hz (on) vs 94 Hz
+  (off) for a 92 Hz tone-only tom; settled pitch identical
+  (91 Hz vs 91 Hz).
+- Snare card (Snare + Snare 2 only): (1) the voice's own
+  filtered noise modulates VCO frequency AND filter cutoff,
+  depth ~50 % on hard hits (card R26), scaling with shaped
+  velocity squared (soft hits stay clean); the modulation
+  path is band-limited to ~800 Hz (a control input does not
+  follow the full noise bandwidth). (2) Resonant noise
+  lowpass: card Q ~60 %, implemented as JUCE TPT R = 0.30
+  (approx. Q 1.7) on both cascade sections. (3) NO filter
+  sweep (card sweep 0 %): cutoff constant over the decay;
+  noise decay ratio stays 1.6 x. SPEC 3.3 updated (bass /
+  toms keep the ~75 % sweep, no resonance, no modulation).
+  Tests: snare noise centroid early 3011 Hz, late 2881 Hz
+  (ratio 0.96 - no sweep), vs the swept tom render falling
+  3899 -> 3078 Hz (ratio 0.79); FM isolated with the test
+  hook snareModEnabled - carrier-core power fraction
+  (+/-12 Hz of 185 Hz) hard hit 0.764 (mod on) vs 0.972
+  (mod off), soft hit 1.000 (mod on): the FM both exists
+  and scales with velocity. The v1.0 Noise/Tone extremes
+  test now uses soft hits (0.2) because hard hits are
+  deliberately inharmonic now; margins still pass
+  (fundamental separation 31.5 dB, noise band 30.5 dB).
+- Rimshot exception: Rim keeps the PLAIN module character
+  (swept plain lowpass, no resonance, NO modulation) so it
+  stays clean and short; it does get the triangle tone and
+  the +36 st attack pulse.
+
+### Status
+- v1.2.0 source implementation COMPLETE. GitHub upload and
+  the Mac build have NOT started; they wait for a separate
+  user instruction. DAW check by the user is still
+  outstanding.
