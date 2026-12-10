@@ -1092,6 +1092,121 @@ int main()
                "v1.2.1: choosing a different preset still applies it (001 Prototype 2026)");
     }
     {
+        // v1.2.2 regression checks (user report on v1.2.1): after
+        // selecting a preset once, the menu would not open again.
+        // Root cause (SPEC section 13): the v1.2.1 fix overrode
+        // ComboBox::showPopup(), but every route to the menu goes
+        // through ComboBox::showPopupIfNotActive(), which latches
+        // the private menuActive flag; only the STOCK showPopup
+        // clears it (via its finished callback -> hidePopup()).
+        // The override never cleared it, so the first menu worked
+        // and every later click was swallowed. v1.2.2 replaces
+        // the ComboBox with a plain button: openPresetMenu() is
+        // the button's whole click path and holds no state, so
+        // the presenter must be reached on EVERY call. A fake
+        // presenter (the editor's documented test hook) captures
+        // the built menu and the result callback instead of
+        // showing a real PopupMenu headlessly.
+        P p; p.prepareToPlay (SR, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto* editor = static_cast<ReviDrumVAudioProcessorEditor*> (ed.get());
+        settle (p);
+        juce::PopupMenu capturedMenu;
+        std::function<void (int)> capturedCallback;
+        int presenterCalls = 0;
+        editor->setPresetMenuPresenter ([&] (juce::PopupMenu menu, std::function<void (int)> cb)
+        {
+            ++presenterCalls;
+            capturedMenu = menu;
+            capturedCallback = cb;
+        });
+        editor->openPresetMenu();
+        editor->openPresetMenu();
+        editor->openPresetMenu();
+        check (presenterCalls == 3 && editor->getPresetMenuOpenCount() == 3,
+               "v1.2.2: preset menu opens on every trigger, indefinitely (3 of 3 reached the presenter)");
+        bool anyTicked = false, tickedIsCurrent = false;
+        for (juce::PopupMenu::MenuItemIterator it (capturedMenu, true); it.next();)
+            if (it.getItem().isTicked) { anyTicked = true; tickedIsCurrent = it.getItem().itemID == 1; }
+        check (anyTicked && tickedIsCurrent,
+               "v1.2.2: preset menu ticks the currently shown preset (001)");
+        // Choosing through the captured callback is the real
+        // async result path: apply 003, edit, re-select 003 -
+        // the v1.2.1 re-apply behaviour must survive the rewrite.
+        capturedCallback (3);
+        settle (p);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 20.0f) < 0.05f,
+               "v1.2.2 setup: menu choice applies Deep Pew (Tom Low Bend == 20 st)");
+        setParam (p, P::voiceParamID (voiceTomLow, P::idxBend), 7.0f);
+        editor->openPresetMenu();
+        capturedCallback (3);   // re-select the SAME preset via the menu
+        settle (p);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 20.0f) < 0.05f,
+               "v1.2.2: re-selecting the current preset via the menu re-applies it");
+        const auto snapBeforeDismiss = p.captureParameterSnapshot();
+        editor->openPresetMenu();
+        capturedCallback (0);   // dismissed without choosing
+        settle (p);
+        check (p.captureParameterSnapshot() == snapBeforeDismiss,
+               "v1.2.2: dismissing the preset menu changes nothing");
+        check (editor->getPresetMenuOpenCount() == 5,
+               "v1.2.2: menu open count keeps rising - no latch anywhere");
+    }
+    {
+        // v1.2.2 pad order (user request): the toms run LOW /
+        // MID / HIGH left to right. Display order only - the
+        // position -> voice mapping (selection, editing label,
+        // knob binding, preview) must still follow the voice.
+        P p; p.prepareToPlay (SR, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        settle (p);
+        std::vector<juce::Button*> pads;
+        for (auto* child : ed->getChildren())
+            if (auto* b = dynamic_cast<juce::Button*> (child))
+                if (b->getWidth() == 88 && b->getHeight() == 84)
+                    pads.push_back (b);
+        std::sort (pads.begin(), pads.end(),
+                   [] (juce::Button* a, juce::Button* b) { return a->getX() < b->getX(); });
+        const juce::StringArray expected { "KICK", "SNARE", "SNARE 2", "RIM", "TOM L", "TOM M", "TOM H", "HAT", "CYMBAL" };
+        bool orderOk = (int) pads.size() == expected.size();
+        juce::String actual;
+        for (int i = 0; i < (int) pads.size(); ++i)
+        {
+            if (i > 0) actual += " / ";
+            actual += pads[(size_t) i]->getButtonText();
+            if (i < expected.size() && pads[(size_t) i]->getButtonText() != expected[i]) orderOk = false;
+        }
+        std::printf ("  [info] Pad order left-to-right: %s\n", actual.toRawUTF8());
+        check (orderOk, "v1.2.2: pads run KICK / SNARE / SNARE 2 / RIM / TOM L / TOM M / TOM H / HAT / CYMBAL");
+        // The 5th pad must BE Tom Low: click KICK first (so the
+        // TOM L click is a real change), then the 5th pad.
+        pads[0]->setToggleState (true, juce::sendNotification);
+        pads[4]->setToggleState (true, juce::sendNotification);
+        juce::String editingText;
+        for (auto* child : ed->getChildren())
+            if (auto* l = dynamic_cast<juce::Label*> (child))
+                if (l->getText().startsWith ("Editing:"))
+                    editingText = l->getText();
+        check (editingText == "Editing: TOM LOW",
+               "v1.2.2: clicking the 5th pad selects TOM LOW for editing");
+        auto sliders = findSliders (*ed);
+        const float tomHighBefore = getParam (p, P::voiceParamID (voiceTomHigh, P::idxPitch));
+        sliders[(size_t) P::idxPitch]->setValue (75.0, juce::sendNotificationSync);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxPitch)) - 75.0f) < 0.15f
+               && std::abs (getParam (p, P::voiceParamID (voiceTomHigh, P::idxPitch)) - tomHighBefore) < 0.01f,
+               "v1.2.2: knobs under the 5th pad bind TOM LOW, not TOM HIGH");
+        // Preview follows the voice too: click away and back to
+        // the 5th pad, render a short burst, and TOM LOW's
+        // activity must rise while TOM HIGH stays silent.
+        pads[0]->setToggleState (true, juce::sendNotification);
+        pads[4]->setToggleState (true, juce::sendNotification);
+        renderProcessor (p, 0.05, {});
+        std::printf ("  [info] After 5th-pad preview: activity TOM LOW = %.3f, TOM HIGH = %.3f\n",
+                     (double) p.getVoiceActivity (voiceTomLow), (double) p.getVoiceActivity (voiceTomHigh));
+        check (p.getVoiceActivity (voiceTomLow) > 0.05f && p.getVoiceActivity (voiceTomHigh) < 0.01f,
+               "v1.2.2: the 5th pad previews TOM LOW");
+    }
+    {
         // v1.2.1 decay shortening (user request): tom defaults,
         // one representative preset's tom decays, and a measured
         // -40 dB time for the default Tom Low.
