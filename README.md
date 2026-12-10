@@ -17,7 +17,7 @@ Formats: VST3 / AU / Standalone (JUCE 8.0.10).
 Minimum macOS: Intel 10.13 or later / Apple Silicon 11 or later
 (deployment target 10.13, verified with vtool after a Mac build).
 
-Status: v1.2.1 source implemented and verified locally on Linux (147 DSP/editor checks + UI capture). The v1.2.1 Mac build has NOT run yet - it waits for a separate instruction (v1.0.0, v1.1.0 and v1.2.0 were Mac-built on 2026-12-10). See SPEC.md and PROGRESS.md.
+Status: v1.2.2 source implemented and verified locally on Linux (157 DSP/editor checks + UI capture). The v1.2.2 Mac build has NOT run yet - it waits for a separate instruction (v1.0.0 through v1.2.1 were Mac-built on 2026-12-10). See SPEC.md and PROGRESS.md.
 
 ## 手順
 
@@ -60,6 +60,11 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"ReviDrum V.c
 4. Send MIDI program changes 0-11 and confirm the factory presets switch (001-012)
 
 ## Changelog
+
+### v1.2.2
+
+- **Bugfix (regression from v1.2.1): the preset menu now opens on every click.** The v1.2.1 fix overrode the preset ComboBox's popup, but JUCE's ComboBox latches an internal "menu active" flag that only the stock popup clears - after the first menu closed, the flag stayed set and no menu ever opened again. The preset selector is now a plain button (same look) with no popup state at all; it shows the editor's own menu each click, and re-selecting the current preset still re-applies it.
+- Tom pads reordered: the hex row now runs TOM L / TOM M / TOM H left to right (display order only - notes, parameters and presets are unchanged).
 
 ### v1.2.1
 

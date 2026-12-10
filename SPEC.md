@@ -29,9 +29,16 @@ voice-switch parameter corruption and preset re-selection
 bugs fixed; factory decay times shortened (toms and open
 hi-hat); the cymbal engine replaced; the Snare / Snare 2
 preset pairs redesigned. Source implementation COMPLETE
-(2026-12-10, see PROGRESS.md). The v1.2.1 Mac build
-(including any GitHub upload) has NOT started and must NOT
-start until the user gives a separate instruction.
+(2026-12-10, see PROGRESS.md) and Mac-built the same day.
+v1.2.2 (section 13): the preset menu opened only once - a
+regression from the v1.2.1 fix, root-caused to JUCE
+ComboBox's latched menuActive flag - fixed by replacing
+the ComboBox trigger with a plain button; and the TOM H /
+TOM L pads swapped (toms now run L/M/H left to right).
+Source implementation COMPLETE (2026-12-10, see
+PROGRESS.md). The v1.2.2 Mac build (including any GitHub
+upload) has NOT started and must NOT start until the user
+gives a separate instruction.
 Date: 2026-12-10
 Basis: Simmons SDS-V (SDS5, 1981) owner's / service documentation
 and published technical descriptions of the modules. Behavioural
@@ -777,3 +784,78 @@ ID changed. The single deliberate exception is the cymbal
 Decay range extension in D (normalised mapping of that one
 parameter changed; its plain values in presets/defaults are
 as documented above).
+
+## 13. v1.2.2 changes (user-reported, 2026-12-10)
+
+Reported from the user's DAW check of v1.2.1, plus one layout
+request made the same day. Local verification: Linux build,
+157 checks, 0 failures (147 pre-existing + 10 new); UI
+capture re-checked (new pad order, version label v1.2.2).
+No Mac build yet - separate instruction required.
+
+A. BUGFIX - the preset menu opened only once (regression
+   introduced by the v1.2.1 fix in section 12 B; user report:
+   "after selecting a preset, clicking the preset box again
+   does not open the menu"). Root cause, verified against
+   the JUCE 8.0.10 sources (juce_ComboBox.cpp): every user
+   route to a ComboBox menu (mouse, return key,
+   accessibility) funnels through
+   ComboBox::showPopupIfNotActive(), which does nothing
+   unless the private menuActive flag is false; it sets the
+   flag and calls the virtual showPopup() asynchronously.
+   The STOCK showPopup() clears the flag again when its menu
+   finishes (comboBoxPopupMenuFinishedCallback ->
+   hidePopup()). The v1.2.1 PresetComboBox override showed
+   the editor's own PopupMenu with its own callback, which
+   never called hidePopup() - and nothing else in ComboBox
+   clears the flag (only enablementChanged-when-disabled
+   and the destructor touch it). So after the first menu
+   closed, menuActive stayed true for the life of the
+   editor and every later click was swallowed by
+   showPopupIfNotActive(). The first selection worked -
+   which is why the v1.2.1 headless tests (which drove
+   applyPresetMenuChoice directly) could not see it.
+   Fix: the ComboBox is gone from the preset path. The
+   trigger is now a plain juce::Button (PresetMenuButton,
+   painted to match the old ComboBox box: dark field, name
+   on the left, chevron on the right) whose onClick calls
+   the editor's openPresetMenu() and nothing else. There is
+   no latched "menu is showing" state anywhere in the new
+   path, so the failure mode cannot recur: the menu opens
+   on every click, indefinitely. The v1.2.1 behaviour is
+   preserved - the editor's own PopupMenu still reports
+   every chosen id (re-selecting the current preset
+   re-applies it via requestPresetReapply) and 0 on dismiss
+   (changes nothing). Because a real PopupMenu cannot be
+   driven headlessly, openPresetMenu() presents through a
+   replaceable presenter hook (production: PopupMenu::
+   showMenuAsync; tests: a fake that captures the built
+   menu and feeds results back through the real result
+   handler). Regression tests: three consecutive opens all
+   reach the presenter (open count 3, later 5 - no latch);
+   the built menu ticks the currently shown preset;
+   choosing 003, editing, and re-selecting 003 through the
+   menu path restores the preset values; dismissing (0)
+   leaves the full parameter snapshot identical.
+   The same correction has been ported back into
+   ~/workspace/vst-template/ (see TEMPLATE-NOTES.md); the
+   14 plugins carrying the v1.2.1 pattern as a pending
+   PROGRESS entry inherit the corrected pattern when their
+   turn comes.
+B. Pad order (user request): the tom pads swap ends - the
+   row now runs KICK / SNARE / SNARE 2 / RIM / TOM L /
+   TOM M / TOM H / HAT / CYMBAL. Display order ONLY: the
+   layout array is indexed by voice, so selection, the
+   "Editing:" label, knob binding, preview, activity
+   highlight and the note numbers (TOM L 41, TOM M 45,
+   TOM H 48 in GM) all follow the voice, and the NOTE MAP
+   summary text is unchanged. Regression tests sort the
+   pads by x position and assert the new order, then click
+   the 5th pad and assert it selects TOM LOW (label), binds
+   the knobs to TOM LOW (Pitch edit lands on voiceTomLow,
+   voiceTomHigh untouched) and previews TOM LOW (activity
+   rises on TOM LOW only).
+
+State compatibility: no parameter ID, preset, plugin code
+or bundle ID changed. The preset trigger widget changed
+class (ComboBox -> Button); it holds no state of its own.

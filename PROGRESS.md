@@ -635,3 +635,101 @@ Source/PluginEditor.cpp, Source/PluginProcessor.h,
 Source/PluginProcessor.cpp, Source/PluginDSP.h,
 Test/TestMain.cpp, SPEC.md, README.md, PROGRESS.md,
 test.log, ui-capture.png.
+
+## 2026-12-10 - Mac build v1.2.1 SUCCESS
+- User instructed the build. 10 v1.2.1 files uploaded to
+  keiso2026/revidrum-v-plugin via the browser route (3 commits).
+- Final Actions run #12: Success. Artifact ReviDrumV-macOS
+  (12.7 MB) contains "ReviDrum V.vst3" and "ReviDrum V.component".
+- vtool minimum macOS: VST3 and AU both Intel 10.13 /
+  Apple Silicon 11.0 (all values read).
+- DAW check by the user is still outstanding.
+
+## 2026-12-10 - v1.2.2: preset menu opens only once (regression fix) + tom pad swap
+
+User reports from the v1.2.1 DAW check: (1) after selecting a
+preset once, clicking the preset box again does NOT open the
+menu at all; (2) swap the TOM H and TOM L hex pads.
+
+### 1. Menu bug - root cause (verified in the JUCE 8.0.10 sources)
+juce_ComboBox.cpp: every user route to the menu (mouseDown /
+mouseUp, return key, accessibility press) funnels through
+ComboBox::showPopupIfNotActive(), which returns immediately
+unless the private menuActive flag is false; it sets the flag
+and calls the virtual showPopup() via MessageManager::callAsync.
+The STOCK showPopup() shows its menu with
+comboBoxPopupMenuFinishedCallback, which calls hidePopup() ->
+menuActive = false. The v1.2.1 PresetComboBox::showPopup()
+override instead showed the editor's own PopupMenu whose
+callback never called hidePopup(), and nothing else in
+ComboBox clears the flag (only enablementChanged when the box
+is disabled, and the destructor). Result: the first menu
+worked; after it closed, menuActive stayed true for the life
+of the editor and every later click was swallowed. That is
+also why the v1.2.1 regression tests missed it - they drove
+applyPresetMenuChoice() directly, never the ComboBox popup
+state machine.
+Fix: the ComboBox is gone from the preset path. The trigger
+is a plain juce::Button (PresetMenuButton, painted like the
+old box: dark field, name left, chevron right) whose onClick
+calls openPresetMenu() and nothing else. There is no latched
+"menu showing" state anywhere in the new path, so the
+failure mode cannot recur. v1.2.1 behaviour preserved: the
+editor's own PopupMenu reports every chosen id (re-select
+re-applies via requestPresetReapply) and 0 on dismiss.
+Testability: openPresetMenu() presents through a replaceable
+presenter hook (production: PopupMenu::showMenuAsync on the
+button; tests: a fake capturing the built menu + callback).
+New regression checks: 3 consecutive opens all reach the
+presenter (count 3, later 5 - no latch); the built menu
+ticks the currently shown preset; choose 003 -> edit ->
+re-select 003 through the menu callback restores values;
+dismiss (0) leaves the parameter snapshot identical.
+The corrected pattern was ported back into
+~/workspace/vst-template/ (PluginEditor.h/.cpp) and verified
+by instantiating the template (placeholders -> TemplateCheck)
+and building it on Linux; TEMPLATE-NOTES.md and the
+mac_vst_plugin_build skill carry a dated v1.2.2 correction
+note. The 14 plugins' pending PROGRESS entries still point
+at the pattern / ReviDrum V, which stays true.
+
+### 2. Pad order swap (display order only)
+resized() displayOrder: TOM H and TOM L swapped; the row is
+now KICK / SNARE / SNARE 2 / RIM / TOM L / TOM M / TOM H /
+HAT / CYMBAL. The array is indexed by voice, so selection,
+"Editing:" label, knob binding, preview, activity and note
+numbers follow the voice; voices, parameters, presets and
+the NOTE MAP summary are untouched. Regression checks: pads
+sorted by x match the new order; clicking the 5th pad
+selects TOM LOW (label "Editing: TOM LOW"), a Pitch edit
+lands on voiceTomLow (voiceTomHigh untouched), and the
+preview raises TOM LOW's activity only.
+
+### Verification
+- Linux Release build succeeds (all targets).
+- Test suite: 157 checks, 0 failures (147 at v1.2.1 + 10 new).
+  Full output in test.log.
+- ui-capture.png regenerated (old file deleted first,
+  checksum changed 83e9c5f1... -> 7924dd63...): new pad order
+  visible with TOM L selected at position 5 (NOTE 41), the
+  preset trigger renders as the familiar box with
+  "001: Prototype 2026" + chevron, version label v1.2.2,
+  no overflow / overlap / clipped labels.
+- Version bumped to 1.2.2 (CMake project + test/capture
+  targets and their JucePlugin_VersionString definitions).
+- Environment note: mid-session the build needed
+  CPLUS_INCLUDE_PATH/C_INCLUDE_PATH pointing at
+  ~/workspace/x11-headers (Xrandr.h / Xinerama.h are not in
+  /usr/include on this VM); with that, the full build passes.
+- Files changed: CMakeLists.txt, Source/PluginEditor.h,
+  Source/PluginEditor.cpp, Test/TestMain.cpp, SPEC.md
+  (header status + new section 13), README.md (status +
+  changelog), PROGRESS.md, test.log, ui-capture.png.
+  PluginProcessor unchanged (requestPresetReapply already
+  existed). Stopped at local verification - GitHub upload
+  and Mac build NOT started.
+
+## Pending for next update (recorded 2026-12-10, user request)
+- Initial selected voice on first launch should be KICK, not TOM LOW
+  (currently the editor opens with TOM LOW selected). User said this
+  can wait until the next change round; v1.2.2 builds as-is.
