@@ -6,8 +6,15 @@ v1.0.0 source implementation is COMPLETE (2026-12-10): Linux
 local build (VST3 + Standalone) succeeds, all 39 DSP checks in
 section 9 pass, and the UI capture has been checked (see
 PROGRESS.md for measured values and the interpretation notes).
-The Mac build (including any GitHub upload) has NOT started and
-must NOT start until the user gives a separate instruction.
+v1.0.0 was Mac-built on 2026-12-10 (GitHub Actions run #1,
+Success; vtool Intel 10.13 / Apple Silicon 11.0).
+v1.1.0 (section 10): three changes requested by the user on
+2026-12-10 - note numbers visible in the GUI, preset switching
+by MIDI program change with numbered preset names, and a
+switchable GM / UJAM note map. Source implementation COMPLETE
+(2026-12-10, see PROGRESS.md). The v1.1.0 Mac build (including
+any GitHub upload) has NOT started and must NOT start until the
+user gives a separate instruction.
 Date: 2026-12-10
 Basis: Simmons SDS-V (SDS5, 1981) owner's / service documentation
 and published technical descriptions of the modules. Behavioural
@@ -146,18 +153,41 @@ MIDI note (fixed map, sec. 3.5) + velocity
 - Global Vel Sens knob (master section) compresses/expands
   the incoming velocity before all of the above.
 
-### 3.5 MIDI map (fixed in v1.0, GM-aligned)
-| Note | Voice |
+### 3.5 MIDI note maps (switchable GM / UJAM - v1.1.0)
+
+v1.0 shipped a fixed single-note map (36/38/48/45/41, hat
+42/46). v1.1.0 (user request, 2026-12-10) replaces it with a
+global "Note Map" choice parameter (GM / UJAM, default GM).
+The parameter is append-only (no v1.0 parameter ID changed),
+is persisted in the plugin state, and is NOT changed by
+factory presets, user presets, A/B switching or program
+changes (it is excluded from the snapshot system).
+
+GM map:
+| Notes | Voice |
 |---|---|
-| 36 (C1) | Kick |
-| 38 (D1) | Snare |
-| 48 (C2) | Tom High |
-| 45 (A1) | Tom Mid |
-| 41 (F1) | Tom Low |
-| 42 (F#1) | Hi-Hat Closed |
-| 46 (A#1) | Hi-Hat Open (chokes Closed and vice versa) |
-Notes outside the map are ignored. Note-off is ignored (one-shot
-voices, as on the hardware). A PANIC button stops all voices.
+| 35, 36 | Kick |
+| 38, 40 | Snare |
+| 48, 50 | Tom High |
+| 45, 47 | Tom Mid |
+| 41, 43 | Tom Low |
+| 42 | Hi-Hat Closed |
+| 46 | Hi-Hat Open (chokes Closed and vice versa) |
+
+UJAM map (like GM except the toms: consecutive 41/43/45):
+| Notes | Voice |
+|---|---|
+| 35, 36 | Kick |
+| 38, 40 | Snare |
+| 45 | Tom High |
+| 43 | Tom Mid |
+| 41 | Tom Low |
+| 42 | Hi-Hat Closed |
+| 46 | Hi-Hat Open (chokes Closed and vice versa) |
+In UJAM mode notes 47, 48 and 50 trigger nothing.
+Notes outside the active map are ignored. Note-off is ignored
+(one-shot voices, as on the hardware). A PANIC button stops
+all voices. CC 120 / 123 also act as PANIC.
 
 ### 3.6 Master section
 Master volume, Vel Sens, PANIC, ON/OFF. A safety soft clipper
@@ -205,30 +235,42 @@ MIDI learn / remapping, any effects (EQ/comp/reverb), sequencer.
 
 A preset sets ALL voices' parameters + Master/Vel Sens (it is
 a whole kit, unlike the per-module presets of the hardware).
+A preset never touches the Note Map (section 3.5).
 
-1. Prototype 2026 - the section-4 defaults; identical settings
-   to the WAV prototype the user auditioned on 2026-12-10.
-2. Classic 81 - balanced factory-style kit, moderate bend (8 st
-   on toms), brighter snare.
-3. Deep Pew - toms Bend 20-24 st, long decays: the exaggerated
-   synth-tom sound.
-4. Tight Studio - short decays everywhere, low click, bend 5 st:
-   sits under acoustic-style arrangements.
-5. Big Ballad - low tunings, long tom decays, soft click, wide
-   pans: 80s ballad kit.
-6. Electro Disco - high kick tuning, short snare, closed-hat
-   forward (Level +3 dB).
-7. Loose & Dark - Noise Tone halved on all voices, long kick,
-   bend 10 st.
-8. All Noise - Noise/Tone 90 %+ on toms/snare: noise-drum
-   experiment kit.
-9. Sub Kick - kick Pitch 36 Hz / Bend 20 st, toms muted-low
-   levels: kick showcase.
-10. Minimal Electro - only kick/snare/hat at full level, toms
-    Level -inf: three-piece electronic kit.
-11. Timpani Toms - tom bend 2 st, long decays, low noise:
+v1.1.0 (user request, 2026-12-10): display names carry the
+MIDI program number as an "NNN: " prefix, and incoming MIDI
+program changes (any channel) select factory presets:
+program 0 -> 001, ..., program 11 -> 012; programs 12..127
+are ignored. User presets are NOT assigned program numbers.
+Threading: processBlock only records the program in an atomic
+and triggers an AsyncUpdater; the message thread then sets
+the preset parameter through the same path as the GUI menu,
+so a program change behaves exactly like a menu selection.
+
+1. 001: Prototype 2026 - the section-4 defaults; identical
+   settings to the WAV prototype the user auditioned on
+   2026-12-10.
+2. 002: Classic 81 - balanced factory-style kit, moderate bend
+   (8 st on toms), brighter snare.
+3. 003: Deep Pew - toms Bend 20-24 st, long decays: the
+   exaggerated synth-tom sound.
+4. 004: Tight Studio - short decays everywhere, low click,
+   bend 5 st: sits under acoustic-style arrangements.
+5. 005: Big Ballad - low tunings, long tom decays, soft click,
+   wide pans: 80s ballad kit.
+6. 006: Electro Disco - high kick tuning, short snare,
+   closed-hat forward (Level +3 dB).
+7. 007: Loose & Dark - Noise Tone halved on all voices, long
+   kick, bend 10 st.
+8. 008: All Noise - Noise/Tone 90 %+ on toms/snare:
+   noise-drum experiment kit.
+9. 009: Sub Kick - kick Pitch 36 Hz / Bend 20 st, toms
+   muted-low levels: kick showcase.
+10. 010: Minimal Electro - only kick/snare/hat at full level,
+    toms Level -inf: three-piece electronic kit.
+11. 011: Timpani Toms - tom bend 2 st, long decays, low noise:
     pitched-percussion use.
-12. Init Kit - every voice at its section-4 default with
+12. 012: Init Kit - every voice at its section-4 default with
     Bend 6 st and Click 40 %: neutral starting point.
 
 Plus the series-standard features (standing user rule,
@@ -268,6 +310,16 @@ Plus the series-standard features (standing user rule,
 - Window size: 880 x 480 (draft). Layout budget: header 56 +
   hex row 96 + knob block 8 x 104 wide = 832 + margins 48 =
   880; verify arithmetically again before the build.
+- Note numbers in the GUI (v1.1.0, user request 2026-12-10):
+  the master row's previously empty right area (494 x 118)
+  holds a note-map block: a "NOTE MAP" title, GM / UJAM toggle
+  buttons, and a faint two-line summary of the active map
+  (e.g. "KICK 35/36   SNARE 38/40   TOM H 48/50" /
+  "TOM M 45/47   TOM L 41/43   HAT 42/46"), plus a faint line
+  noting that program changes 0-11 select presets 001-012.
+  Each hexagonal button also shows its voice's primary note
+  number ("NOTE 48") in small faint text under the voice name.
+  Both update immediately when the map switches.
 
 ## 7. Decision points
 
@@ -350,3 +402,29 @@ verified in this plugin's source, do not rewrite them:
 - Artifact confirmed to contain VST3 and AU before delivery.
 - DAW check by the user is still required after delivery; do
   not call the plugin finished before that confirmation.
+
+## 10. v1.1.0 changes (user-requested, 2026-12-10)
+
+Requested after the v1.0.0 DAW delivery; implemented the same
+day. Sections 3.5, 5 and 6 above already include them.
+
+1. Note numbers visible in the GUI: faint note-map summary in
+   the master row's empty right area (required), reflecting the
+   active map and updating on switch; primary note number in
+   small faint text under each hex button's voice name.
+2. Preset switching by MIDI program change: program 0..11 ->
+   factory presets 001..012 (any channel), 12..127 ignored,
+   user presets unnumbered. All factory preset display names
+   gained the "NNN: " prefix. Application is deferred to the
+   message thread (atomic + AsyncUpdater) and goes through the
+   same preset-parameter path as the GUI menu.
+3. Switchable MIDI note map (GM / UJAM), a new global choice
+   parameter "noteMap" (append-only; default GM), persisted in
+   state, excluded from factory presets, user presets, A/B
+   snapshots and program changes. GM adds the alternate notes
+   (35/40/43/47/50) to the v1.0 map; UJAM moves the toms to
+   41/43/45 and leaves 47/48/50 silent.
+
+State compatibility: no existing parameter ID, plugin code or
+bundle ID changed; v1.0 projects load with the Note Map at its
+GM default, which covers every note the v1.0 map used.

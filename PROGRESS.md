@@ -140,3 +140,114 @@
   instruction (browser route is the default for this user).
 - DAW check by the user is still required after a Mac build;
   the plugin is not "finished" until that confirmation.
+
+## 2026-12-10 - Mac build v1.0.0 SUCCESS
+- User instructed "ビルドして". GitHub repo keiso2026/revidrum-v-plugin
+  created (Public) via the signed-in browser route; 15 files uploaded
+  unchanged in 5 commits (final a147104).
+- Actions run #1: Success (5m41s). Artifact ReviDrumV-macOS (12.6 MB)
+  confirmed locally to contain "ReviDrum V.vst3" and
+  "ReviDrum V.component" (plus Standalone inside the nested zip).
+- vtool minimum macOS (all values read, none empty): VST3 and AU both
+  Intel x86_64 = 10.13 / Apple Silicon arm64 = 11.0.
+- DAW check by the user is still outstanding.
+
+## 2026-12-10 - v1.1.0 source implementation (user-requested changes)
+Three changes requested by the user after the v1.0.0 delivery.
+SPEC.md amended (sections 3.5 / 5 / 6 + new section 10).
+
+1. Note numbers in the GUI:
+   - The master row's empty right area (494 x 118) now holds a
+     note-map block: "NOTE MAP" title, GM / UJAM toggle buttons,
+     and a faint two-line summary of the ACTIVE map ("KICK 35/36
+     SNARE 38/40 TOM H 48/50" / "TOM M 45/47 TOM L 41/43 HAT
+     42/46" in GM), plus a faint line "MIDI Program Change 0-11
+     selects presets 001-012". The summary is built from the
+     same notesForVoice() table the audio path uses, and the
+     editor's timer refreshes it when the map changes.
+   - Each hex button also shows its voice's primary note
+     ("NOTE 35" etc.) in small faint text under the name. The
+     133 x 84 hexagons take the two lines without crowding
+     (verified on the capture), so this part was kept.
+   - Window stays 880 x 480; layout budget updated in
+     PluginEditor.cpp (master row now sums to exactly 848).
+2. Program change + numbered preset names:
+   - All 12 factory names gained the "NNN: " prefix in the
+     preset choice parameter (single source of truth; the menu
+     and header selector follow automatically).
+   - Threading route: processBlock (audio thread) ONLY stores
+     the program number in an atomic and calls
+     triggerAsyncUpdate(). handleAsyncUpdate() on the message
+     thread calls applyPendingProgramChange(), which sets the
+     preset CHOICE parameter via setValueNotifyingHost - the
+     exact call the GUI menu makes. The next processBlock then
+     applies the values through the existing applyPresetIfChanged
+     / applyFactoryPreset path. A program change is therefore
+     indistinguishable from a menu selection (GUI, state and
+     parameters stay in sync), and no parameter or file work
+     happens on the audio thread. Programs 0..11 -> presets
+     001..012 (any channel); 12..127 ignored; user presets are
+     not numbered.
+3. Switchable note map (GM / UJAM):
+   - New choice parameter "noteMap" (append-only, added after
+     all v1.0 parameters; no existing ID changed). Default GM.
+     Persisted in state via the APVTS as usual, but EXCLUDED
+     from the snapshot system at capture time and skipped again
+     at apply time, so factory presets, user presets, A/B
+     switching and program changes never move it.
+   - GM: Kick 35/36, Snare 38/40, Tom H 48/50, Tom M 45/47,
+     Tom L 41/43, Hat 42/46. UJAM: same except toms on
+     41 (Low) / 43 (Mid) / 45 (High); 47/48/50 are silent.
+   - voiceForNote() now takes the map; notesForVoice() feeds
+     the GUI display from the same definitions.
+
+### Linux local verification (2026-12-10)
+- Build: CMake Release, VST3 + Standalone + test harness +
+  capture tool all built successfully. Version bumped to
+  1.1.0 (project version; GUI label follows).
+- Tests: **73 checks, 0 failures** (39 from v1.0, all still
+  passing unchanged, + 34 new). New measured values:
+  - Pan-ratio voice identification (constant-power pans
+    L25 / C / R25 -> expected L/R energy 2.24 / 1.00 / 0.45):
+    GM renders measured exactly 0.45 (41, 43), 1.00 (45, 47),
+    2.24 (48, 50); UJAM renders 0.45 (41), 1.00 (43),
+    2.24 (45) - every note lands on the specified voice.
+  - GM note 35 (kick alternate): peak 0.643, settled FFT
+    55.7 Hz. Note 40 activates the snare, 42 the hat.
+  - UJAM notes 47 / 48 / 50 render at peak < 1e-6 (silence).
+  - Program changes: PC 0 -> preset index 0 with Tom Low
+    Bend 12 st (from Deep Pew's 20), PC 5 -> index 5 with
+    Hat Level +3.0 dB, PC 11 -> index 11 with Tom Low
+    Bend 6 st; PC 12 and PC 100 change nothing. The test
+    drives processBlock with the MIDI message, then calls
+    applyPendingProgramChange() directly - the same function
+    handleAsyncUpdate() runs on the message thread.
+  - Note Map invariance: factory preset application, a
+    program change, and snapshot application all leave the
+    Note Map untouched (checked in both directions).
+  - Preset names: all 12 match the "NNN: " pattern in order;
+    first "001: Prototype 2026", last "012: Init Kit".
+- UI capture: ui-capture.png (1760 x 960, 2x) rendered and
+  inspected: preset selector shows "001: Prototype 2026",
+  hexagons show NOTE 35/38/48/45/41/42 under the names
+  (faint, uncrowded), NOTE MAP block with GM selected and
+  both summary lines fully readable, nothing clipped,
+  version label v1.1.0. (The UJAM-selected state uses the
+  same bounds and is covered by the display-refresh code and
+  the parameter tests; the capture tool renders the default
+  GM state.)
+- Build note: the local build took several attempts because
+  two make processes briefly ran concurrently in the same
+  build directory (a backgrounded build overlapped a retry);
+  the directory was settled, a clean full build then passed,
+  and the final test/capture binaries are from that build.
+  An early ui-capture.png also turned out to be a stale file
+  that predated the rebuild; it was deleted and re-rendered,
+  and the final capture's checksum matches the verified
+  render.
+
+### Status
+- v1.1.0 source implementation COMPLETE. GitHub upload and
+  the Mac build have NOT started; they wait for a separate
+  user instruction. DAW check of v1.0.0 was also still
+  outstanding when these changes were requested.
