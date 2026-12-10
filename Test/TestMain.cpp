@@ -11,7 +11,8 @@
 //    tone's first quarter cycle, which says nothing about the click.
 //  - The silence check runs every voice (nine since v1.2.0) at
 //    maximum Decay with the CLOSED hat articulation. The open
-//    hat at maximum Decay is a 12 x 1.5 s = 18 s wash by design
+//    hat at maximum Decay is an 8 x 1.5 s = 12 s wash by design
+//    (multiplier x8 since v1.2.1; it was x12 in v1.2.0)
 //    (SPEC section 4 multiplier), so it cannot be below -80 dB
 //    at 2 s and is excluded.
 //  - Determinism compares two fresh engine instances rendering the
@@ -19,6 +20,7 @@
 //    a reset state).
 #include <JuceHeader.h>
 #include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
 #include "../Source/ParameterSnapshot.h"
 #include "../Source/PluginDSP.h"
 #include <cmath>
@@ -267,6 +269,36 @@ double carrierCoreFraction (const float* data, int numSamples, double fund,
         if (std::abs (f - fund) <= tol) core += p;
     }
     return total > 0.0 ? core / total : 0.0;
+}
+// --- Editor interaction helpers (v1.2.1 regression tests) ----------
+// The test target compiles PluginEditor.cpp and the editor works
+// headless (no peer is ever created), so the REAL editor can be
+// driven here. A pad "click" is reproduced with
+// setToggleState (true, sendNotification): that is exactly what a
+// mouse click ends up calling (Button::internalClickCallback),
+// including the radio-group turn-off of the previous pad, and it
+// fires onClick synchronously. Knob edits go through
+// Slider::setValue with notifications - the path a mouse drag uses.
+juce::Button* findPadButton (juce::Component& root, const juce::String& text)
+{
+    for (auto* child : root.getChildren())
+        if (auto* b = dynamic_cast<juce::Button*> (child))
+            if (b->getButtonText() == text)
+                return b;
+    return nullptr;
+}
+std::vector<juce::Slider*> findSliders (juce::Component& root)
+{
+    std::vector<juce::Slider*> sliders;
+    for (auto* child : root.getChildren())
+        if (auto* s = dynamic_cast<juce::Slider*> (child))
+            sliders.push_back (s);
+    return sliders;
+}
+void clickPad (juce::Component& editor, const juce::String& text)
+{
+    if (auto* b = findPadButton (editor, text))
+        b->setToggleState (true, juce::sendNotification);
 }
 } // namespace
 
@@ -704,12 +736,12 @@ int main()
     {
         // New voices' parameter defaults (SPEC v1.2.0 section).
         P p;
-        check (std::abs (getParam (p, P::voiceParamID (voiceSnare2, P::idxPitch)) - 210.0f) < 0.05f, "v1.2: default Snare 2 Pitch == 210 Hz");
-        check (std::abs (getParam (p, P::voiceParamID (voiceSnare2, P::idxDecay)) - 0.09f) < 0.002f, "v1.2: default Snare 2 Decay == 0.09 s");
+        check (std::abs (getParam (p, P::voiceParamID (voiceSnare2, P::idxPitch)) - 235.0f) < 0.05f, "v1.2: default Snare 2 Pitch == 235 Hz (210 in v1.2.0; separated from Snare in v1.2.1)");
+        check (std::abs (getParam (p, P::voiceParamID (voiceSnare2, P::idxDecay)) - 0.075f) < 0.002f, "v1.2: default Snare 2 Decay == 0.075 s (0.09 in v1.2.0)");
         check (std::abs (getParam (p, P::voiceParamID (voiceRim, P::idxPitch)) - 320.0f) < 0.05f, "v1.2: default Rim Pitch == 320 Hz");
         check (std::abs (getParam (p, P::voiceParamID (voiceRim, P::idxClick)) - 100.0f) < 0.01f, "v1.2: default Rim Click == 100 %");
         check (std::abs (getParam (p, P::voiceParamID (voiceCymbal, P::idxPitch)) - 330.0f) < 0.05f, "v1.2: default Cymbal Pitch == 330 Hz");
-        check (std::abs (getParam (p, P::voiceParamID (voiceCymbal, P::idxDecay)) - 1.20f) < 0.01f, "v1.2: default Cymbal Decay == 1.20 s");
+        check (std::abs (getParam (p, P::voiceParamID (voiceCymbal, P::idxDecay)) - 2.20f) < 0.01f, "v1.2: default Cymbal Decay == 2.20 s (1.20 in v1.2.0; raised in v1.2.1)");
     }
     {
         // Map tables: the v1.2 notes are identical in both maps.
@@ -737,6 +769,7 @@ int main()
         info ("Hat -40 dB times: closed %.3f s, semi %.3f s, open %.3f s", tClosed, tSemi, tOpen);
         check (tClosed > 0.0 && tSemi > tClosed * 1.5, "v1.2: semi-open hat rings clearly longer than closed");
         check (tSemi > 0.0 && tOpen > 0.0 && tSemi < tOpen * 0.75, "v1.2: semi-open hat decays clearly sooner than open");
+        check (tOpen < 0.32, "v1.2.1: open hat multiplier is x8 (v1.2.0's x12 measured 0.370 s)");
         // Semi-open is choked by a following Closed hit.
         auto dsp = makeEngine (voiceHat, defaultVoiceParams (voiceHat));
         dsp.triggerWithArticulation (voiceHat, 1.0f, artSemi);
@@ -823,6 +856,47 @@ int main()
         check (peakOf (crash, 0.0, 0.2) > 0.05 && peakOf (ride, 0.0, 0.2) > 0.05, "v1.2: crash and ride both sound");
         check (cenRide > cenCrash * 1.12, "v1.2: ride spectral centroid is measurably higher than crash");
         check (tCrash > tRide + 0.15, "v1.2: crash rings longer than ride");
+        check (tCrash > 1.60, "v1.2.1: crash tail is far longer than the v1.2.0 engine's 1.035 s (new 2.2 s default)");
+        {
+            // v1.2.1 engine: spectral density - count significant
+            // FFT peaks in the first 100 ms of the partials-only
+            // crash render (the v1.2.0 six-partial engine yields
+            // ~6; the 28-partial cluster must yield far more).
+            const int numSamples = (int) (0.100 * SR);
+            int order = 0; while ((1 << order) < numSamples) ++order;
+            const int N = 1 << order;
+            juce::dsp::FFT fft (order);
+            std::vector<float> buf ((size_t) 2 * N, 0.0f);
+            for (int i = 0; i < numSamples; ++i)
+                buf[(size_t) i] = crashTone[(size_t) i] * (float) (0.5 - 0.5 * std::cos (2.0 * juce::MathConstants<double>::pi * i / (numSamples - 1)));
+            fft.performFrequencyOnlyForwardTransform (buf.data());
+            float maxMag = 0.0f;
+            for (int b = 1; b < N / 2; ++b) maxMag = std::max (maxMag, buf[(size_t) b]);
+            const int bLo = std::max (2, (int) std::ceil (150.0 * N / SR));
+            const int bHi = std::min (N / 2 - 2, (int) std::floor (10000.0 * N / SR));
+            int peaks = 0;
+            for (int b = bLo; b <= bHi; ++b)
+                if (buf[(size_t) b] > 0.01f * maxMag && buf[(size_t) b] >= buf[(size_t) (b - 1)] && buf[(size_t) b] > buf[(size_t) (b + 1)])
+                    ++peaks;
+            info ("Cymbal v1.2.1: significant FFT peaks in the first 100 ms: %.0f", (double) peaks);
+            check (peaks >= 15, "v1.2.1: crash spectrum is dense (>= 15 significant partial peaks; v1.2.0 engine: ~6)");
+        }
+        {
+            // v1.2.1 engine: shimmer - the beating pairs make the
+            // tail's short-window RMS fluctuate instead of sliding
+            // smoothly down. Windows of 2048 samples, 0.5-1.5 s
+            // of the partials-only crash render.
+            double minR = 1.0e9, maxR = 0.0;
+            const int win = 2048;
+            for (int start = (int) (0.5 * SR); start + win <= (int) (1.5 * SR); start += win / 2)
+            {
+                const double r = rmsOf (crashTone, start / SR, (start + win) / SR);
+                minR = std::min (minR, r); maxR = std::max (maxR, r);
+            }
+            const double ratio = maxR / std::max (minR, 1.0e-12);
+            info ("Cymbal v1.2.1 shimmer: tail window RMS max/min ratio %.2f", ratio);
+            check (ratio > 1.3, "v1.2.1: crash tail RMS fluctuates from partial beating (shimmer)");
+        }
         P p; p.prepareToPlay (SR, 512);
         settle (p);
         renderProcessor (p, 0.05, { { 49, 1.0f } });
@@ -949,6 +1023,129 @@ int main()
         std::printf ("  [info] Snare FM: carrier-core fraction hard/on %.3f, hard/off %.3f, soft/on %.3f\n", cOn, cOff, cSoft);
         check (cOn < cOff - 0.05, "v1.2 HW: noise FM moves power out of the snare tone's carrier core");
         check (cSoft > cOn + 0.05, "v1.2 HW: snare FM depth scales with velocity (soft hit stays clean)");
+    }
+
+    // ================= v1.2.1 regression checks =================
+    {
+        // Voice switching must not write any parameter (user bug
+        // report, 2026-12-10): edit Tom Low (the editor's default
+        // voice), switch to Kick, and the Tom Low edits must
+        // survive; a round-robin through every pad must leave the
+        // full parameter snapshot untouched.
+        P p; p.prepareToPlay (SR, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto sliders = findSliders (*ed);
+        check ((int) sliders.size() == P::numVoiceParams + 2, "v1.2.1 setup: editor exposes 8 voice knobs + Master + Vel Sens sliders");
+        auto* pitchSlider = sliders[(size_t) P::idxPitch];
+        pitchSlider->setValue (60.0, juce::sendNotificationSync);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxPitch)) - 60.0f) < 0.15f,
+               "v1.2.1 setup: knob edit writes the selected voice's Pitch");
+        const auto before = p.captureParameterSnapshot();
+        clickPad (*ed, "KICK");
+        std::printf ("  [info] After switching Tom Low -> Kick: Tom Low Pitch = %.2f (was edited to 60)\n",
+                     (double) getParam (p, P::voiceParamID (voiceTomLow, P::idxPitch)));
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxPitch)) - 60.0f) < 0.15f,
+               "v1.2.1: switching voice keeps the previous voice's edits");
+        for (auto* name : { "SNARE", "SNARE 2", "RIM", "TOM H", "TOM M", "HAT", "CYMBAL", "KICK", "TOM L" })
+            clickPad (*ed, name);
+        check (p.captureParameterSnapshot() == before,
+               "v1.2.1: switching through all voices writes no parameter");
+        clickPad (*ed, "KICK");
+        pitchSlider->setValue (70.0, juce::sendNotificationSync);
+        check (std::abs (getParam (p, P::voiceParamID (voiceKick, P::idxPitch)) - 70.0f) < 0.15f,
+               "v1.2.1 setup: knob edit writes Kick Pitch while Kick is selected");
+        clickPad (*ed, "TOM L");
+        check (std::abs (getParam (p, P::voiceParamID (voiceKick, P::idxPitch)) - 70.0f) < 0.15f
+               && std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxPitch)) - 60.0f) < 0.15f,
+               "v1.2.1: two voices' edits both survive switching between them");
+        check (std::abs (pitchSlider->getValue() - 60.0) < 0.15,
+               "v1.2.1: knob shows the selected voice's own value after switching back");
+    }
+    {
+        // Preset re-selection through the REAL editor path
+        // (v1.2.1): the editor's own popup menu reports every
+        // chosen item id - including the currently shown one -
+        // to applyPresetMenuChoice(), which is what runs below
+        // (menu id = factory index + 1). Before the fix, the
+        // stock ComboBox never even fired onChange for a
+        // re-selection, and merely re-setting the preset CHOICE
+        // parameter changed nothing in the processor's poll.
+        P p; p.prepareToPlay (SR, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto* editor = static_cast<ReviDrumVAudioProcessorEditor*> (ed.get());
+        settle (p);
+        editor->applyPresetMenuChoice (3);   // factory preset 003 Deep Pew
+        settle (p);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 20.0f) < 0.05f,
+               "v1.2.1 setup: menu choice applies Deep Pew (Tom Low Bend == 20 st)");
+        setParam (p, P::voiceParamID (voiceTomLow, P::idxBend), 7.0f);   // user edit afterwards
+        editor->applyPresetMenuChoice (3);   // re-select the SAME preset
+        settle (p);
+        std::printf ("  [info] After re-selecting preset 003: Tom Low Bend = %.2f (preset value is 20)\n",
+                     (double) getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)));
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 20.0f) < 0.05f,
+               "v1.2.1: re-selecting the current preset re-applies it");
+        setParam (p, P::voiceParamID (voiceTomLow, P::idxBend), 7.0f);
+        editor->applyPresetMenuChoice (1);   // a different preset still applies normally
+        settle (p);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 12.0f) < 0.05f,
+               "v1.2.1: choosing a different preset still applies it (001 Prototype 2026)");
+    }
+    {
+        // v1.2.1 decay shortening (user request): tom defaults,
+        // one representative preset's tom decays, and a measured
+        // -40 dB time for the default Tom Low.
+        P p;
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomHigh, P::idxDecay)) - 0.35f) < 0.005f, "v1.2.1: default Tom High Decay == 0.35 s (0.42 in v1.2.0)");
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomMid, P::idxDecay)) - 0.40f) < 0.005f, "v1.2.1: default Tom Mid Decay == 0.40 s (0.48 in v1.2.0)");
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxDecay)) - 0.45f) < 0.005f, "v1.2.1: default Tom Low Decay == 0.45 s (0.55 in v1.2.0)");
+        p.prepareToPlay (SR, 512);
+        settle (p);
+        setParam (p, P::presetParameterID, 2.0f);   // Deep Pew
+        settle (p);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomHigh, P::idxDecay)) - 0.53f) < 0.005f
+               && std::abs (getParam (p, P::voiceParamID (voiceTomMid, P::idxDecay)) - 0.60f) < 0.005f
+               && std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxDecay)) - 0.68f) < 0.005f,
+               "v1.2.1: Deep Pew tom decays scaled to ~75 % (0.53 / 0.60 / 0.68 s)");
+        auto params = defaultVoiceParams (voiceTomLow);
+        params.bend = 0.0f; params.noiseMix = 0.0f; params.click = 0.0f; params.pan = 0.0f;
+        auto dsp = makeEngine (voiceTomLow, params);
+        dsp.trigger (voiceTomLow, 1.0f, false);
+        auto x = renderEngine (dsp, 1.0);
+        const double t40 = measureT40 (x);
+        info ("Tom Low default (Decay 0.45 s): measured -40 dB time %.3f s", t40);
+        check (t40 > 0.45 * 0.85 && t40 < 0.45 * 1.15, "v1.2.1: default Tom Low -40 dB time matches the shortened Decay");
+    }
+    {
+        // v1.2.1 snare-pair audit (user report): in EVERY factory
+        // preset, SNARE and SNARE 2 must differ clearly - Pitch
+        // by >= 8 Hz, Decay by >= ~13 %, and at least one of
+        // Noise Tone (>= 400 Hz), Noise/Tone (>= 6 pts) or Click
+        // (>= 8 pts). Guards against a future preset edit
+        // silently re-duplicating the pair.
+        P p; p.prepareToPlay (SR, 512);
+        settle (p);
+        for (int idx = 0; idx < 12; ++idx)
+        {
+            setParam (p, P::presetParameterID, (float) idx);
+            settle (p);
+            const float p1 = getParam (p, P::voiceParamID (voiceSnare, P::idxPitch));
+            const float p2 = getParam (p, P::voiceParamID (voiceSnare2, P::idxPitch));
+            const float d1 = getParam (p, P::voiceParamID (voiceSnare, P::idxDecay));
+            const float d2 = getParam (p, P::voiceParamID (voiceSnare2, P::idxDecay));
+            const float nt1 = getParam (p, P::voiceParamID (voiceSnare, P::idxNoiseTone));
+            const float nt2 = getParam (p, P::voiceParamID (voiceSnare2, P::idxNoiseTone));
+            const float nm1 = getParam (p, P::voiceParamID (voiceSnare, P::idxNoiseMix));
+            const float nm2 = getParam (p, P::voiceParamID (voiceSnare2, P::idxNoiseMix));
+            const float c1 = getParam (p, P::voiceParamID (voiceSnare, P::idxClick));
+            const float c2 = getParam (p, P::voiceParamID (voiceSnare2, P::idxClick));
+            const bool distinct = std::abs (p2 - p1) >= 8.0f
+                && (d2 < d1 * 0.87f || d2 > d1 * 1.15f)
+                && (std::abs (nt2 - nt1) >= 400.0f || std::abs (nm2 - nm1) >= 6.0f || std::abs (c2 - c1) >= 8.0f);
+            const auto msg = juce::String::formatted ("v1.2.1: preset %03d SNARE / SNARE 2 are clearly distinct (%.0f Hz / %.3f s vs %.0f Hz / %.3f s)",
+                                                      idx + 1, (double) p1, (double) d1, (double) p2, (double) d2);
+            check (distinct, msg.toRawUTF8());
+        }
     }
 
     std::printf ("%d checks, %d failures\n", checks, failures);
