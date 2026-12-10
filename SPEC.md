@@ -20,10 +20,18 @@ v1.2.0 (section 11): six further user requests from 2026-12-10
 synthesized cymbal voice, hex pads that preview on click and
 light up while their voice sounds, and the smaller/quieter
 PANIC button carried over from the v1.1.0 pending list. Source
-implementation COMPLETE (2026-12-10, see PROGRESS.md). The
-v1.2.0 Mac build (including any GitHub upload) has NOT started
-and must NOT start until the user gives a separate
-instruction.
+implementation COMPLETE (2026-12-10, see PROGRESS.md) and
+Mac-built the same day (Actions run #9, Success; vtool Intel
+10.13 / Apple Silicon 11.0).
+v1.2.1 (section 12): a bugfix and three user-requested
+sound changes from the v1.2.0 DAW check (2026-12-10) - the
+voice-switch parameter corruption and preset re-selection
+bugs fixed; factory decay times shortened (toms and open
+hi-hat); the cymbal engine replaced; the Snare / Snare 2
+preset pairs redesigned. Source implementation COMPLETE
+(2026-12-10, see PROGRESS.md). The v1.2.1 Mac build
+(including any GitHub upload) has NOT started and must NOT
+start until the user gives a separate instruction.
 Date: 2026-12-10
 Basis: Simmons SDS-V (SDS5, 1981) owner's / service documentation
 and published technical descriptions of the modules. Behavioural
@@ -260,13 +268,19 @@ starts from the exact sounds the user has already heard:
 |---|---|---|---|---|---|---|---|---|
 | Kick | 25..120 Hz | 48 | 16 | 0.30 | 2500 | 15% | 90% | C |
 | Snare | 80..400 Hz | 185 | 3 | 0.11 | 6500 | 72% | 70% | C |
-| Tom High | 60..330 Hz | 165 | 12 | 0.42 | 3000 | 22% | 50% | L25 |
-| Tom Mid | 45..250 Hz | 124 | 12 | 0.48 | 2600 | 22% | 50% | C |
-| Tom Low | 35..200 Hz | 92 | 12 | 0.55 | 2200 | 22% | 50% | R25 |
-| Hi-Hat | (no Pitch/Bend) | - | - | 0.05 C / 0.60 O | 9000 | 100% | 30% | C |
+| Tom High | 60..330 Hz | 165 | 12 | 0.35 | 3000 | 22% | 50% | L25 |
+| Tom Mid | 45..250 Hz | 124 | 12 | 0.40 | 2600 | 22% | 50% | C |
+| Tom Low | 35..200 Hz | 92 | 12 | 0.45 | 2200 | 22% | 50% | R25 |
+| Hi-Hat | (no Pitch/Bend) | - | - | 0.05 C / 0.40 O | 9000 | 100% | 30% | C |
+
+(Tom decays shortened in v1.2.1 from 0.42 / 0.48 / 0.55 -
+see section 12.)
 
 Hi-Hat Decay is one knob: Closed uses it as-is, Open uses
 it x 8 (both notes share the voice's other settings).
+(v1.2.0 shipped x 12, following this table's then "0.60 O"
+value; v1.2.1 returns to x 8 at the user's request - see
+section 12.)
 
 Global parameters: Master (0..100 %, default 80 %), Vel Sens
 (0..100 %, default 75 %), ON/OFF (ON).
@@ -339,7 +353,7 @@ Plus the series-standard features (standing user rule,
 |  Editing: TOM LOW                                            |
 |  Pitch   Bend   Decay   Noise    N/T     Click  Level  Pan   |
 |  (knob)  (knob) (knob)  Tone     (knob)  (knob) (knob) (knob)|
-|   92 Hz   12 st  0.55 s (knob)    22 %    50 %   0 dB   R25  |
+|   92 Hz   12 st  0.45 s (knob)    22 %    50 %   0 dB   R25  |
 |                                                              |
 |  Master (knob)  Vel Sens (knob)  [PANIC]           v1.0.0    |
 +--------------------------------------------------------------+
@@ -481,7 +495,9 @@ Sections 3.5 above already includes the new maps.
 A. Semi-open hi-hat (note 44, both maps): the hat voice gains
    a third articulation between Closed (42) and Open (46).
    Decay = the Decay knob x 4 (Closed x 1, Open x 12; defaults
-   0.05 s -> 0.20 s semi-open -> 0.60 s open). All three
+   0.05 s -> 0.20 s semi-open -> 0.60 s open). (v1.2.1: the
+   Open multiplier is x 8, so the default open decay is
+   0.40 s - see section 12.) All three
    articulations share the single hat voice, so each chokes
    the others. The GUI summary shows "HAT 42/44/46"; the hex
    pad's primary note stays 42.
@@ -492,7 +508,11 @@ B. Two independent snares: note 38 = Snare, note 40 = Snare 2,
    to a tighter, slightly higher variant of the Snare: Pitch
    210 Hz, Bend 3 st, Decay 0.09 s, Noise Tone 6500 Hz,
    Noise/Tone 72 %, Click 70 %, Level 0 dB, Pan C (the Snare
-   with Pitch 185 Hz / Decay 0.11 s).
+   with Pitch 185 Hz / Decay 0.11 s). (v1.2.1: the pair was
+   still too similar - Snare 2's defaults are now Pitch
+   235 Hz, Bend 2 st, Decay 0.075 s, Noise Tone 7800 Hz,
+   Noise/Tone 58 %, Click 85 %, and every factory preset's
+   pair was redesigned to differ clearly - see section 12.)
 C. Rimshot voice (note 37, both maps; the GM side-stick
    position): a separate voice with its own parameter set
    ("rim*"), using the snare-type engine character. FACTUAL
@@ -508,20 +528,36 @@ D. Synthesized cymbal voice (notes 49 = Crash, 51 = Ride,
    chokes the other, like the hat). FACTUAL NOTE: the SDS-V's
    optional cymbal module was SAMPLE-based (EPROM); this
    cymbal is fully synthesized - an addition in the same
-   spirit, not a model of that module. Engine: six inharmonic
-   partials (ratios 1.00 / 1.34 / 1.65 / 2.14 / 2.91 / 3.90 of
-   the base, amps 1.00 / 0.72 / 0.56 / 0.42 / 0.30 / 0.20,
-   per-partial decay ratios 1.00 / 0.82 / 0.66 / 0.50 / 0.36 /
-   0.25) plus highpassed noise. Knob mapping: Pitch = cluster
-   base frequency (150..800 Hz, default 330 Hz), Bend =
-   slight downward drift of the partials (default 2 st),
-   Decay = envelope time (default 1.20 s), Noise Tone =
-   noise highpass cutoff (default 7000 Hz), Noise/Tone =
-   partials/noise balance (default 50 %), Click = attack
-   burst (default 60 %). Per the user's explicit request the
-   articulations differ in PITCH, not only decay: Crash =
-   pitch x 0.80 and decay x 1.00, Ride = pitch x 1.30 and
-   decay x 0.65, relative to the knob values.
+   spirit, not a model of that module. Engine (REPLACED in
+   v1.2.1 - the v1.2.0 six-partial cluster read as a generic
+   metal hit, per the user's report): 28 inharmonic partials
+   log-spread from the base frequency to ~22x with a
+   deterministic fixed-seed scatter (no runtime randomness in
+   the ratios), each with its own decay (higher partials
+   quieter and faster, the low cluster sustains). Five
+   partials carry a near-twin a fraction of a percent away
+   with matched decay, so natural beating / shimmer emerges
+   from interference - there is no LFO. The noise branch is
+   a band-shaped wash (highpass pair + one-pole lowpass
+   above it) that fades in over ~4 ms and decays on the full
+   Decay time, so the partials dominate the attack and the
+   wash carries the tail. Crash = the full cluster erupts at
+   once; Ride = a defined "ping" (the three lowest partials
+   emphasised x1.6 and ringing slightly longer) plus a
+   quieter wash (x 0.55). Velocity scales the level and the
+   brightness (wash cutoff and a cluster tilt). Knob
+   mapping: Pitch = cluster base frequency (150..800 Hz,
+   default 330 Hz), Bend = slight downward drift of the
+   partials (default 2 st), Decay = envelope time (default
+   2.20 s since v1.2.1 - was 1.20 s; the cymbal's Decay
+   parameter range extends to 4.0 s, unlike the other
+   voices' 1.5 s), Noise Tone = wash highpass cutoff
+   (default 7000 Hz), Noise/Tone = partials/wash balance
+   (default 50 %), Click = attack burst (default 60 %).
+   Per the user's explicit request the articulations differ
+   in PITCH, not only decay: Crash = pitch x 0.80 and decay
+   x 1.00, Ride = pitch x 1.30 and decay x 0.65, relative
+   to the knob values.
 E. Hex pads: preview + activity highlight. Clicking a pad
    still selects the voice for editing AND triggers a preview
    at velocity 0.85 (default articulation: hat = Closed,
@@ -552,7 +588,8 @@ G. Presets: the 12 factory presets keep names, order and
    program-change behaviour; each now also sets Snare 2, Rim
    and Cymbal in its character (values in the source's preset
    table; e.g. Minimal Electro mutes all three, Sub Kick puts
-   them at -6/-9/-9 dB, Big Ballad gives the cymbal a 1.5 s
+   them at -6/-9/-9 dB, Big Ballad gives the cymbal a 2.6 s
+   (1.5 s in v1.2.0; lengthened in v1.2.1 - see section 12)
    decay). Preset 001 keeps its six original voices' values
    EXACTLY and uses the documented defaults for the three new
    voices. User presets saved under v1.1.0 lack the new
@@ -608,3 +645,135 @@ H. Hardware character (user-approved addition, 2026-12-10;
 State compatibility: no existing parameter ID, plugin code or
 bundle ID changed; the new voices' parameters are appended
 ("snare2*", "rim*", "cymbal*").
+
+## 12. v1.2.1 changes (user-reported, 2026-12-10)
+
+Reported from the user's DAW check of v1.2.0, plus three
+sound requests made the same day. Local verification: Linux
+build, 147 checks, 0 failures (116 pre-existing + 31 new);
+UI capture re-checked (layout unchanged, version label
+v1.2.1). No Mac build yet - separate instruction required.
+
+A. BUGFIX - voice switching corrupted the previous voice's
+   parameters (user report: "edit one voice, switch to
+   another, and the first voice's edits are reverted;
+   sometimes parameters change on their own when switching").
+   Root cause: the editor rebinds the 8 shared knobs in
+   selectVoice() by assigning a new APVTS SliderAttachment
+   into the unique_ptr that still holds the old one.
+   unique_ptr assignment constructs the NEW attachment first
+   and destroys the old one afterwards. A JUCE
+   SliderParameterAttachment's constructor pushes the new
+   parameter's value into the slider with
+   sendNotificationSync; the OLD attachment is still a
+   registered slider listener at that moment, receives the
+   notification, and writes the NEW voice's value into the
+   OLD voice's parameter (through the new parameter's range,
+   so Pitch could additionally be clamped into the old
+   voice's range). Every switch therefore overwrote all 8
+   parameters of the voice being left with the values of the
+   voice being opened. Measured on the unfixed code: Tom Low
+   Pitch edited to 60 Hz became 48.00 Hz (the Kick's value)
+   after one switch to the Kick pad. The bug existed since
+   v1.0.0 (the rebind pattern is original template code);
+   v1.2.0 neither introduced nor aggravated it (the new
+   preview-on-click touches no parameters). Fix: destroy the
+   old attachment (reset()) BEFORE creating the new one, so
+   no listener is attached during the new attachment's
+   initial update. Voice switching now writes nothing at
+   all - verified by an editor-level regression test (real
+   editor, pad clicks and knob drags simulated through the
+   same JUCE paths a mouse uses): a full parameter snapshot
+   is bit-identical after a round-robin through all 9 pads.
+   (Side detail: because the pads are a radio group, a real
+   click also fires the previous pad's onClick once via
+   JUCE's group turn-off notification; that re-selects the
+   old voice and re-requests its preview, both immediately
+   superseded by the new pad's own click - harmless before
+   and after the fix.)
+B. BUGFIX - re-selecting a preset did not re-apply it
+   (user report). Two layers blocked it: (1) JUCE's
+   ComboBox::setSelectedId suppresses the change
+   notification when the id is unchanged, so choosing the
+   already-shown item never fired the editor's onChange;
+   (2) even if it had, the handler only sets the preset
+   CHOICE parameter to the same value, and the processor
+   applies presets from a change poll in processBlock
+   (applyPresetIfChanged), which skips unchanged values.
+   Fix: the preset box is now a ComboBox subclass whose
+   showPopup() is overridden (every user route to the menu
+   funnels through it) to show the editor's own PopupMenu
+   with the same items/ids and the current item ticked; a
+   PopupMenu reports EVERY chosen id and 0 on dismiss, so
+   re-selecting applies and cancelling changes nothing.
+   The choice handler (applyPresetMenuChoice) additionally
+   calls the processor's new requestPresetReapply(), and
+   applyPresetIfChanged() honours that request for the
+   current index - applying the preset exactly once whether
+   or not the selector value changed. Regression test
+   drives the real editor method: apply 003, edit, choose
+   003 again -> values restored (Tom Low Bend 7 -> 20).
+C. Factory decay times shortened (user request: the
+   presets felt too long overall). TOM decays in all 12
+   factory presets scaled to ~75 % of their v1.2.0 values
+   (e.g. Deep Pew 0.70/0.80/0.90 -> 0.53/0.60/0.68;
+   Timpani Toms 0.90/1.00/1.10 -> 0.68/0.75/0.83); the tom
+   DEFAULTS (and therefore presets 001/009/010/012) went
+   High 0.42 -> 0.35, Mid 0.48 -> 0.40, Low 0.55 -> 0.45
+   (section 4 table updated). No Pitch/Bend/other values
+   changed. Measured: default Tom Low reaches -40 dB at
+   0.450 s. OPEN HI-HAT: the open articulation's decay
+   multiplier returns from x 12 to x 8 (the hat Decay knob
+   values are unchanged, so Closed/Semi are unaffected);
+   measured -40 dB times at the default knob: Closed
+   0.030 s, Semi-open 0.125 s, Open 0.245 s (was 0.370 s).
+D. Cymbal engine replaced (user report: the v1.2.0 cymbal
+   did not read as a cymbal). Section 11 D now describes
+   the new engine: 28 inharmonic partials with beating
+   pairs, a band-shaped wash that carries the tail, a Ride
+   "ping", velocity brightness, default Decay 2.20 s and
+   preset cymbal decays lengthened (crash-oriented kits
+   1.8-2.6 s; Tight Studio 0.9 s). NOTE: the cymbal Decay
+   parameter's range extends to 4.0 s (other voices stay
+   at 1.5 s) - a deliberate, user-requested exception to
+   the append-only habit: the normalised mapping of this
+   one parameter differs from v1.2.0, so an old project's
+   cymbal Decay reads back differently. Measured on the
+   new engine: 27 significant FFT peaks in the first
+   100 ms of a partials-only crash (v1.2.0 engine: ~6);
+   tail RMS max/min ratio 5.06 across 0.5-1.5 s windows
+   (beating shimmer; a smooth tail would sit near 1);
+   spectral centroids (partials only) Crash 1522 Hz /
+   Ride 1886 Hz - the ratio narrowed from v1.2.0's
+   450/673 because the spectrum now extends to ~22x the
+   base for both articulations and the Ride ping boosts
+   low partials, but Ride remains clearly higher; -40 dB
+   times Crash 1.980 s / Ride 1.325 s at the new default.
+E. Snare / Snare 2 preset pairs redesigned (user report:
+   the two snares sounded the same). Audit of v1.2.0
+   (full table in PROGRESS.md): the user's suspicion was
+   correct - Snare 2 was a slight variation of Snare in
+   every preset, and in 003 / 005 / 007 / 008 the pitches
+   were within 5 Hz (003's Snare 2 was even 5 Hz LOWER
+   with a longer decay). Redesign: SNARE stays the kit's
+   main backbeat sound; SNARE 2 is now a deliberate
+   contrast - in most kits higher (+35..+55 Hz), tighter
+   (Decay ~0.67-0.73x), brighter (Noise Tone +700..+1600),
+   drier (Noise/Tone down) and clickier; 003 Deep Pew
+   instead gets a deeper, fatter second snare (150 Hz,
+   Decay 0.17 s). Snare 2's DEFAULTS were separated the
+   same way (210/3/0.09/6500/72/70 -> 235/2/0.075/7800/
+   58/85), which covers 001 / 009 / 011 / 012 (012 Init
+   uses the defaults, as required). 002's Snare 2 sits at
+   Pan R10 and 005's at L10; the rest stay centred. A
+   regression test now asserts for EVERY preset that the
+   pair differs in Pitch (>= 8 Hz) AND Decay (>= ~13 %)
+   AND at least one of Noise Tone / Noise/Tone / Click,
+   so a future preset edit cannot silently re-duplicate
+   them.
+
+State compatibility: no parameter ID, plugin code or bundle
+ID changed. The single deliberate exception is the cymbal
+Decay range extension in D (normalised mapping of that one
+parameter changed; its plain values in presets/defaults are
+as documented above).

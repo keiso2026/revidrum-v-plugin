@@ -17,7 +17,7 @@ Formats: VST3 / AU / Standalone (JUCE 8.0.10).
 Minimum macOS: Intel 10.13 or later / Apple Silicon 11 or later
 (deployment target 10.13, verified with vtool after a Mac build).
 
-Status: v1.2.0 source implemented and verified locally on Linux (DSP tests + UI capture). The v1.2.0 Mac build has NOT run yet - it waits for a separate instruction (v1.0.0 and v1.1.0 were Mac-built on 2026-12-10). See SPEC.md and PROGRESS.md.
+Status: v1.2.1 source implemented and verified locally on Linux (147 DSP/editor checks + UI capture). The v1.2.1 Mac build has NOT run yet - it waits for a separate instruction (v1.0.0, v1.1.0 and v1.2.0 were Mac-built on 2026-12-10). See SPEC.md and PROGRESS.md.
 
 ## 手順
 
@@ -60,6 +60,14 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"ReviDrum V.c
 4. Send MIDI program changes 0-11 and confirm the factory presets switch (001-012)
 
 ## Changelog
+
+### v1.2.1
+
+- **Bugfix (data loss): switching the edited voice no longer reverts the previous voice's edits.** The knob attachments are now destroyed before being recreated for the new voice; before, the new attachment's initial slider update was written into the OLD voice's parameters by the still-attached old attachment, so every voice switch overwrote the previous voice with the new voice's values. (Present since v1.0.0.)
+- **Bugfix: re-selecting the currently shown preset now re-applies it.** The preset box now uses its own popup menu (a stock ComboBox never reports re-selecting the same item), and the processor re-applies the preset on request even when its selector value did not change.
+- Factory decay times shortened (user request): all tom decays in the presets scaled to ~75 %, tom defaults now 0.35 / 0.40 / 0.45 s, and the open hi-hat multiplier is back to x8 (0.40 s at the default knob; was x12 / 0.60 s).
+- **Cymbal engine replaced**: 28 inharmonic partials with beating pairs (natural shimmer, no LFO) plus a band-shaped noise wash that carries the tail; Ride gets a defined low "ping" cluster and a quieter wash. Default Decay raised to 2.2 s (the cymbal's Decay range now extends to 4.0 s) and preset cymbal decays lengthened accordingly. Measured: crash -40 dB in 1.98 s (was 1.04 s), 27 significant spectral peaks (was ~6).
+- Snare / Snare 2 preset pairs redesigned: Snare 2 was a near-copy of Snare in every kit; it is now a clearly contrasting second snare in all 12 presets (higher/tighter/brighter in most kits, deeper and fatter in Deep Pew), with a regression test keeping the pairs distinct.
 
 ### v1.2.0
 

@@ -434,3 +434,204 @@ change, no factory preset value changes.
   the Mac build have NOT started; they wait for a separate
   user instruction. DAW check by the user is still
   outstanding.
+
+## 2026-12-10 - Mac build v1.2.0 SUCCESS
+- User instructed the build. 12 v1.2.0 files uploaded to
+  keiso2026/revidrum-v-plugin via the browser route (4 commits;
+  CaptureMain.cpp unchanged, empty commit).
+- Final Actions run #9: Success. Artifact ReviDrumV-macOS
+  (12.7 MB) contains "ReviDrum V.vst3" and "ReviDrum V.component".
+- vtool minimum macOS: VST3 and AU both Intel 10.13 /
+  Apple Silicon 11.0 (all values read).
+- DAW check by the user is still outstanding (all versions).
+
+## 2026-12-10 - v1.2.1 source implementation (bugfix + 3 user requests; NOT built for Mac)
+
+User's DAW check of v1.2.0 reported: (1) editing one voice and
+switching to another REVERTED the first voice's edits,
+(2) parameters sometimes changed "on their own" when switching
+voices, (3) re-selecting a preset sometimes did not apply it.
+Three further requests arrived during the fix: factory decays
+too long (toms + open hat), the cymbal did not sound like a
+cymbal, and SNARE / SNARE 2 seemed to be the same sound in the
+presets. All are in v1.2.1. Linux build succeeds; full test
+suite 147 checks, 0 failures (116 pre-existing + 31 new);
+UI capture regenerated and inspected (layout unchanged,
+version label v1.2.1, Tom Low Decay shows the new 450 ms
+default). GitHub upload / Mac build NOT started.
+
+### Bug 1+2 root cause (one mechanism)
+Editor selectVoice() rebound the 8 shared knobs by assigning a
+new APVTS SliderAttachment into the unique_ptr still holding
+the old one. unique_ptr assignment constructs the NEW
+attachment first: JUCE's SliderParameterAttachment constructor
+pushes the new parameter's value into the slider with
+sendNotificationSync, and the OLD attachment - still a
+registered slider listener until its destructor runs at the
+end of the assignment - receives that notification and writes
+the NEW voice's value into the OLD voice's parameter
+(SliderParameterAttachment::sliderValueChanged ->
+setValueAsPartOfGesture; verified in the JUCE 8.0.10 sources,
+juce_ParameterAttachments.cpp lines 171-193). So every voice
+switch overwrote all 8 parameters of the voice being left
+with the values of the voice being opened. Reproduced
+headlessly against the REAL editor before fixing: Tom Low
+Pitch edited to 60 Hz became 48.00 Hz (= the Kick's pitch)
+after one switch to the Kick pad; 5 of the 9 new regression
+checks failed on the unfixed code, all 116 old checks passed.
+Fix (PluginEditor.cpp selectVoice): voiceAttachments[i]
+.reset() BEFORE make_unique, so no listener exists during the
+new attachment's initial update. Switching now writes nothing.
+Present since v1.0.0 (original template rebind pattern);
+v1.2.0 did not introduce or aggravate it (preview-on-click
+touches no parameters). Side detail found while verifying:
+the pads are a radio group, and JUCE's group turn-off passes
+the click notification through, so a real pad click also fires
+the PREVIOUS pad's onClick once (re-selecting the old voice,
+then superseded by the new pad's click, whose preview request
+also overwrites the old one's in the single pendingPreview
+slot) - harmless before and after the fix.
+Audit of parameter-write paths after the fix: APVTS writes
+come only from (a) slider attachments during actual knob
+interaction, (b) the editor's explicit actions (preset menu
+choice, A/B buttons calling processor methods, power toggle,
+note-map toggle), (c) processor paths (applyFactoryPreset via
+the preset poll / program change, applyParameterSnapshot for
+A/B + user presets, setStateInformation). Voice switching is
+not among them; the 30 Hz timer only reads (bypass poll, A/B
+display sync, note-map display, activity levels) and its one
+display write to the preset box uses dontSendNotification.
+
+### Bug 3 root cause (two layers)
+(1) JUCE ComboBox::setSelectedId suppresses the change
+notification when the id (and label text) are unchanged
+(juce_ComboBox.cpp), so re-selecting the shown preset never
+fired the editor's onChange - the handler never ran.
+(2) Even if it had run, it only sets the preset CHOICE
+parameter to the same value, and the processor applies
+presets via the applyPresetIfChanged() poll in processBlock,
+which returns early when the value equals lastPreset.
+Fix: PresetComboBox (new subclass in PluginEditor.h)
+overrides showPopup() - every route to the menu (mouse,
+keys, accessibility) funnels through showPopupIfNotActive ->
+showPopup - and the editor shows its own PopupMenu with the
+same items/ids and the current item ticked; a PopupMenu
+reports every chosen id and 0 on dismiss (cancel = no-op).
+The handler was refactored to applyPresetMenuChoice(int)
+(public, so the tests drive the exact menu path); its factory
+branch now also calls the processor's new
+requestPresetReapply(index), and applyPresetIfChanged()
+applies the current preset once when a matching request is
+pending (stale requests for another index are dropped; a
+preset is still applied exactly once per change).
+Regression: apply 003 via the editor method, edit Tom Low
+Bend to 7, choose 003 again -> Bend back to 20.00.
+
+### Factory decay shortening (user request)
+- Tom defaults: High 0.42 -> 0.35, Mid 0.48 -> 0.40,
+  Low 0.55 -> 0.45 s. Measured default Tom Low -40 dB time:
+  0.450 s.
+- All 12 presets' tom decays scaled to ~75 % (factor
+  0.74-0.77 after rounding to 0.01 s). Before -> after
+  (High / Mid / Low, seconds):
+  001 (defaults) 0.42/0.48/0.55 -> 0.35/0.40/0.45
+  002 Classic 81   0.40/0.46/0.52 -> 0.30/0.35/0.39
+  003 Deep Pew     0.70/0.80/0.90 -> 0.53/0.60/0.68
+  004 Tight Studio 0.20/0.22/0.25 -> 0.15/0.17/0.19
+  005 Big Ballad   0.80/0.90/1.00 -> 0.60/0.68/0.75
+  006 Electro Disco 0.35/0.40/0.45 -> 0.26/0.30/0.34
+  007 Loose & Dark 0.60/0.70/0.80 -> 0.45/0.53/0.60
+  008 All Noise    0.42/0.48/0.55 -> 0.32/0.36/0.41
+  009 / 010        (defaults)     -> 0.35/0.40/0.45
+  011 Timpani      0.90/1.00/1.10 -> 0.68/0.75/0.83
+  012 Init         (defaults)     -> 0.35/0.40/0.45
+  Nothing else in the presets changed for this item.
+- Open hi-hat: articulation multiplier x12 -> x8 (hat knob
+  values untouched, so Closed/Semi unchanged). Measured
+  -40 dB at defaults: Closed 0.030 s, Semi 0.125 s,
+  Open 0.245 s (x12 measured 0.370 s in v1.2.0).
+
+### Cymbal engine replaced (user request)
+The v1.2.0 engine (6 partials + highpassed noise) read as a
+generic metal hit. New engine (PluginDSP.h renderCymbal +
+cymbalPartialTable):
+- 28 inharmonic partials, log-spread 1..~22x the base with a
+  deterministic fixed-seed LCG scatter (+-3 %); per-partial
+  amps ~1/(1+0.85*log2(ratio)) with scatter, normalised to
+  the old cluster's ~3.2 sum; per-partial decay ratios
+  ~1.12*ratio^-0.52 (clamped 0.06..1.0), fundamental = 1.0.
+- Beating pairs: slots 5/10/15/20/25 are near-twins (+0.4..
+  +1.3 %) of the partial below with matched decay - shimmer
+  from interference, no LFO.
+- Wash: highpass pair at the velocity-scaled Noise Tone
+  cutoff + one-pole lowpass at 2x cutoff, ~4 ms fade-in,
+  decays on the full Decay time, so partials own the attack
+  and the wash carries the tail.
+- Ride: the 3 lowest partials (the "ping") x1.6 amp and
+  x1.25 decay (capped 1.15), wash level x0.55; Crash/Ride
+  pitch x0.80 / x1.30 and decay x1.00 / x0.65 unchanged.
+- Velocity: level as before; brightness via wash cutoff
+  (x0.55..x1.0 by shaped velocity) and a cluster tilt.
+- Per-partial values are precomputed at trigger (ratio, amp,
+  inverse decay); the render loop evaluates the shared
+  shaped envelope without std::pow (u^2.5 = u*u*sqrt(u)).
+- Default Decay 1.20 -> 2.20 s; the cymbal Decay parameter
+  range extends to 4.0 s (other voices 1.5 s) - deliberate
+  user-requested exception: this one parameter's normalised
+  mapping differs from v1.2.0. Preset cymbal decays:
+  002 1.10->2.00, 003 1.50->2.40, 004 0.55->0.90 (tight kit),
+  005 1.50->2.60, 006 0.90->1.80, 007 1.40->2.30,
+  008 1.20->2.20; 001/009/010/011/012 use the 2.20 default.
+- Measured: significant FFT peaks in the first 100 ms of a
+  partials-only crash = 27 (test requires >= 15; v1.2.0
+  design ~6). Shimmer: tail window-RMS max/min over
+  0.5-1.5 s = 5.06 (test requires > 1.3). Centroids
+  (partials only, 0-0.5 s): Crash 1522 Hz, Ride 1886 Hz
+  (ratio 1.24; v1.2.0 was 450/673 - the absolute values
+  rose and the ratio narrowed because the spectrum now
+  extends to ~22x base for both and the Ride ping boosts
+  low partials; Ride is still clearly higher, test
+  threshold x1.12 kept). -40 dB: Crash 1.980 s (v1.2.0:
+  1.035 s), Ride 1.325 s.
+
+### Snare / Snare 2 audit and redesign (user request)
+Audit of v1.2.0 (Pitch/Bend/Decay/NoiseTone/NoiseMix/Click;
+Level 0 dB / Pan C unless noted). The user's suspicion was
+CORRECT: Snare 2 was a slight variation of Snare everywhere,
+and a near-duplicate in four presets:
+  001  S 185/3/0.11/6500/72/70   S2 210/3/0.09/6500/72/70 (defaults)
+  002  S 190/2/0.13/7500/65/60   S2 215/2/0.11/7800/62/65
+  003  S 180/4/0.12/6000/70/65   S2 175/4/0.13/5800/72/60  <- 5 Hz LOWER, longer
+  004  S 200/1/0.07/7000/60/40   S2 215/1/0.06/7300/58/45
+  005  S 170/3/0.18/5500/75/50   S2 175/3/0.16/5200/75/50  <- within 5 Hz
+  006  S 210/2/0.09/8000/68/75   S2 225/2/0.08/8200/66/80
+  007  S 185/3/0.16/3250/72/55   S2 180/3/0.15/3100/72/50  <- within 5 Hz
+  008  S 185/3/0.14/6500/95/40   S2 190/3/0.13/6500/95/40  <- within 5 Hz, rest identical
+  009  defaults pair (as 001); both Level -6 dB
+  010  S 195/2/0.10/7200/70/70   S2 defaults, Level -60 (muted)
+  011  defaults pair (as 001); both Level -9 dB
+  012  defaults pair; Init overrides Bend 6 / Click 40 % on all voices
+Redesign (SNARE unchanged = the kit's main backbeat; SNARE 2
+is now the contrast - higher/tighter/brighter/drier in most
+kits, deep/fat in 003):
+  defaults S2: 210/3/0.09/6500/72/70 -> 235/2/0.075/7800/58/85
+    (covers 001 / 009 / 011 / 012)
+  002 S2 -> 240/2/0.095/8200/55/75, Pan R10
+  003 S2 -> 150/5/0.17/4800/78/55 (the deep, fat second snare)
+  004 S2 -> 255/1/0.05/8600/48/70
+  005 S2 -> 205/2/0.12/6800/62/65, Pan L10
+  006 S2 -> 265/2/0.06/9200/52/90
+  007 S2 -> 225/3/0.11/4600/60/70
+  008 S2 -> 240/2/0.10/7800/88/60
+  010 S2 -> 240/2/0.07/8000/58/85 (still muted at -60 dB)
+New regression test: for every preset, the pair must differ
+in Pitch (>= 8 Hz) AND Decay (ratio <= 0.87 or >= 1.15) AND
+at least one of Noise Tone (>= 400 Hz) / Noise/Tone
+(>= 6 pts) / Click (>= 8 pts) - 12 checks, all passing.
+
+### Files changed for v1.2.1
+CMakeLists.txt (version 1.2.1), Source/PluginEditor.h,
+Source/PluginEditor.cpp, Source/PluginProcessor.h,
+Source/PluginProcessor.cpp, Source/PluginDSP.h,
+Test/TestMain.cpp, SPEC.md, README.md, PROGRESS.md,
+test.log, ui-capture.png.
