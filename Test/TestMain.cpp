@@ -161,6 +161,49 @@ void settle (ReviDrumVAudioProcessor& proc, double seconds = 0.1)
     const int blocks = (int) std::ceil (seconds * SR / 512);
     for (int b = 0; b < blocks; ++b) { juce::MidiBuffer m; buf.clear(); proc.processBlock (buf, m); }
 }
+
+// Stereo variant of renderProcessor (v1.1.0 note-map tests tell the
+// tom voices apart by their default pans: High L25, Mid C, Low R25,
+// constant-power, so the L/R energy ratios are ~2.24 / 1.0 / 0.45).
+struct ProcRenderLR { std::vector<float> l, r; double peak = 0.0; };
+ProcRenderLR renderProcessorLR (ReviDrumVAudioProcessor& proc, double seconds, int note)
+{
+    const int bs = 512;
+    const int blocks = (int) std::ceil (seconds * SR / bs);
+    ProcRenderLR r;
+    juce::AudioBuffer<float> buf (2, bs);
+    for (int b = 0; b < blocks; ++b)
+    {
+        juce::MidiBuffer midi;
+        if (b == 0) midi.addEvent (juce::MidiMessage::noteOn (1, note, 1.0f), 0);
+        buf.clear();
+        proc.processBlock (buf, midi);
+        for (int n = 0; n < bs; ++n)
+        {
+            const float sl = buf.getSample (0, n), srch = buf.getSample (1, n);
+            r.peak = std::max (r.peak, (double) std::max (std::abs (sl), std::abs (srch)));
+            r.l.push_back (sl);
+            r.r.push_back (srch);
+        }
+    }
+    return r;
+}
+double energyOf (const std::vector<float>& x) { double s = 0.0; for (float f : x) s += (double) f * f; return s; }
+
+// Sends one MIDI program change through processBlock (which only
+// records it on the audio thread), then performs the deferred
+// message-thread step by calling the same function handleAsyncUpdate
+// calls, then lets processBlock apply the preset values.
+void sendProgramChange (ReviDrumVAudioProcessor& proc, int program)
+{
+    juce::AudioBuffer<float> buf (2, 512);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::programChange (1, program), 0);
+    buf.clear();
+    proc.processBlock (buf, midi);
+    proc.applyPendingProgramChange();
+    settle (proc);
+}
 } // namespace
 
 int main()
@@ -439,6 +482,150 @@ int main()
         auto a = renderSeq();
         auto b = renderSeq();
         check (a == b, "Determinism: two renders of the same hits are bit-identical");
+    }
+
+    // ================= v1.1.0 checks =================
+    {
+        // Numbered factory preset names (001: .. 012:, in order).
+        P p;
+        juce::StringArray names;
+        if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (p.getValueTreeState().getParameter (P::presetParameterID))) names = choice->choices;
+        bool prefixesOk = names.size() == 12;
+        for (int i = 0; i < names.size(); ++i)
+            prefixesOk = prefixesOk && names[i].startsWith (juce::String::formatted ("%03d: ", i + 1));
+        check (prefixesOk, "v1.1: factory preset names carry 001: .. 012: prefixes in order");
+        check (names[0] == "001: Prototype 2026" && names[11] == "012: Init Kit",
+               "v1.1: first / last preset names are 001: Prototype 2026 / 012: Init Kit");
+        check (std::abs (getParam (p, P::noteMapParameterID) - 0.0f) < 0.01f, "v1.1: Note Map defaults to GM");
+    }
+    {
+        // Direct note-map table checks (both maps, every note).
+        bool oh = false;
+        check (P::voiceForNote (35, oh, P::noteMapGM) == voiceKick && P::voiceForNote (36, oh, P::noteMapGM) == voiceKick, "v1.1 GM: 35/36 -> Kick");
+        check (P::voiceForNote (38, oh, P::noteMapGM) == voiceSnare && P::voiceForNote (40, oh, P::noteMapGM) == voiceSnare, "v1.1 GM: 38/40 -> Snare");
+        check (P::voiceForNote (48, oh, P::noteMapGM) == voiceTomHigh && P::voiceForNote (50, oh, P::noteMapGM) == voiceTomHigh, "v1.1 GM: 48/50 -> Tom High");
+        check (P::voiceForNote (45, oh, P::noteMapGM) == voiceTomMid && P::voiceForNote (47, oh, P::noteMapGM) == voiceTomMid, "v1.1 GM: 45/47 -> Tom Mid");
+        check (P::voiceForNote (41, oh, P::noteMapGM) == voiceTomLow && P::voiceForNote (43, oh, P::noteMapGM) == voiceTomLow, "v1.1 GM: 41/43 -> Tom Low");
+        check (P::voiceForNote (42, oh, P::noteMapGM) == voiceHat && ! oh && P::voiceForNote (46, oh, P::noteMapGM) == voiceHat && oh, "v1.1 GM: 42 -> Hat closed, 46 -> Hat open");
+        check (P::voiceForNote (43, oh, P::noteMapUJAM) == voiceTomMid, "v1.1 UJAM: 43 -> Tom Mid (not Low)");
+        check (P::voiceForNote (45, oh, P::noteMapUJAM) == voiceTomHigh, "v1.1 UJAM: 45 -> Tom High (not Mid)");
+        check (P::voiceForNote (41, oh, P::noteMapUJAM) == voiceTomLow, "v1.1 UJAM: 41 -> Tom Low");
+        check (P::voiceForNote (47, oh, P::noteMapUJAM) == -1 && P::voiceForNote (48, oh, P::noteMapUJAM) == -1
+               && P::voiceForNote (50, oh, P::noteMapUJAM) == -1, "v1.1 UJAM: 47/48/50 are unmapped");
+    }
+    {
+        // End-to-end GM renders: alternates reach the right voice.
+        // Toms are told apart by their default pans (L/R energy).
+        auto panRatioFor = [] (int note, int map)
+        {
+            P p; p.prepareToPlay (SR, 512);
+            if (map != 0) setParam (p, P::noteMapParameterID, (float) map);
+            settle (p);
+            auto rr = renderProcessorLR (p, 0.6, note);
+            return energyOf (rr.l) / std::max (energyOf (rr.r), 1.0e-20);
+        };
+        const double gm41 = panRatioFor (41, 0), gm43 = panRatioFor (43, 0), gm45 = panRatioFor (45, 0);
+        const double gm47 = panRatioFor (47, 0), gm48 = panRatioFor (48, 0), gm50 = panRatioFor (50, 0);
+        info ("GM pan ratios L/R: 41 %.2f, 43 %.2f, 45 %.2f", gm41, gm43, gm45);
+        std::printf ("  [info] GM pan ratios continued: 47 %.2f, 48 %.2f, 50 %.2f\n", gm47, gm48, gm50);
+        check (gm41 < 0.65 && gm43 < 0.65, "v1.1 GM render: 41 and 43 sound Tom Low (pan R25)");
+        check (gm45 > 0.8 && gm45 < 1.25 && gm47 > 0.8 && gm47 < 1.25, "v1.1 GM render: 45 and 47 sound Tom Mid (pan C)");
+        check (gm48 > 1.6 && gm50 > 1.6, "v1.1 GM render: 48 and 50 sound Tom High (pan L25)");
+        {
+            // Kick alternate 35: sounds, and settles near 48 Hz.
+            P p; p.prepareToPlay (SR, 512);
+            settle (p);
+            auto rr = renderProcessorLR (p, 0.6, 35);
+            const double settled = fftPeakFreq (rr.l.data() + (int) (0.250 * SR), (int) (0.200 * SR), 20, 600);
+            info ("GM note 35: peak %.3f, settled FFT %.1f Hz", rr.peak, settled);
+            check (rr.peak > 0.1 && settled >= 35.0 && settled <= 80.0, "v1.1 GM render: note 35 sounds the Kick");
+        }
+        {
+            // Snare alternate 40 and closed hat 42 activate their voices.
+            P p; p.prepareToPlay (SR, 512);
+            settle (p);
+            renderProcessor (p, 0.05, { { 40, 1.0f } });
+            check (p.isVoiceActive (voiceSnare), "v1.1 GM render: note 40 activates the Snare");
+            P p2; p2.prepareToPlay (SR, 512);
+            settle (p2);
+            renderProcessor (p2, 0.03, { { 42, 1.0f } });
+            check (p2.isVoiceActive (voiceHat), "v1.1 GM render: note 42 activates the Hi-Hat");
+        }
+    }
+    {
+        // End-to-end UJAM renders.
+        auto panRatioFor = [] (int note)
+        {
+            P p; p.prepareToPlay (SR, 512);
+            setParam (p, P::noteMapParameterID, 1.0f);
+            settle (p);
+            auto rr = renderProcessorLR (p, 0.6, note);
+            return energyOf (rr.l) / std::max (energyOf (rr.r), 1.0e-20);
+        };
+        const double uj43 = panRatioFor (43), uj45 = panRatioFor (45), uj41 = panRatioFor (41);
+        info ("UJAM pan ratios L/R: 41 %.2f, 43 %.2f, 45 %.2f", uj41, uj43, uj45);
+        check (uj43 > 0.8 && uj43 < 1.25, "v1.1 UJAM render: 43 sounds Tom Mid (pan C)");
+        check (uj45 > 1.6, "v1.1 UJAM render: 45 sounds Tom High (pan L25)");
+        check (uj41 < 0.65, "v1.1 UJAM render: 41 sounds Tom Low (pan R25)");
+        for (int note : { 47, 48, 50 })
+        {
+            P p; p.prepareToPlay (SR, 512);
+            setParam (p, P::noteMapParameterID, 1.0f);
+            settle (p);
+            auto r = renderProcessor (p, 0.3, { { note, 1.0f } });
+            check (r.peak < 1.0e-6, note == 47 ? "v1.1 UJAM render: note 47 is silent"
+                                : note == 48 ? "v1.1 UJAM render: note 48 is silent"
+                                             : "v1.1 UJAM render: note 50 is silent");
+        }
+    }
+    {
+        // Program change -> factory preset (deferred application
+        // performed via applyPendingProgramChange, the same
+        // function the message thread runs - see sendProgramChange).
+        P p; p.prepareToPlay (SR, 512);
+        settle (p);
+        setParam (p, P::presetParameterID, 2.0f);   // Deep Pew via the parameter
+        settle (p);
+        check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 20.0f) < 0.05f,
+               "v1.1 PC setup: Deep Pew applied (Tom Low Bend == 20 st)");
+        sendProgramChange (p, 0);
+        check (std::abs (getParam (p, P::presetParameterID) - 0.0f) < 0.01f
+               && std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 12.0f) < 0.05f,
+               "v1.1 PC 0 -> preset 001 Prototype 2026 (index 0, Tom Low Bend == 12 st)");
+        sendProgramChange (p, 5);
+        check (std::abs (getParam (p, P::presetParameterID) - 5.0f) < 0.01f
+               && std::abs (getParam (p, P::voiceParamID (voiceHat, P::idxLevel)) - 3.0f) < 0.05f,
+               "v1.1 PC 5 -> preset 006 Electro Disco (index 5, Hat Level == +3 dB)");
+        sendProgramChange (p, 11);
+        check (std::abs (getParam (p, P::presetParameterID) - 11.0f) < 0.01f
+               && std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 6.0f) < 0.05f,
+               "v1.1 PC 11 -> preset 012 Init Kit (index 11, Tom Low Bend == 6 st)");
+        sendProgramChange (p, 12);
+        check (std::abs (getParam (p, P::presetParameterID) - 11.0f) < 0.01f
+               && std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 6.0f) < 0.05f,
+               "v1.1 PC 12 is ignored (preset unchanged)");
+        sendProgramChange (p, 100);
+        check (std::abs (getParam (p, P::presetParameterID) - 11.0f) < 0.01f,
+               "v1.1 PC 100 is ignored (preset unchanged)");
+    }
+    {
+        // The Note Map is a global setting: factory presets and
+        // snapshots (the user-preset / A-B mechanism) never move it.
+        P p; p.prepareToPlay (SR, 512);
+        setParam (p, P::noteMapParameterID, 1.0f);   // UJAM
+        settle (p);
+        setParam (p, P::presetParameterID, 4.0f);    // Big Ballad
+        settle (p);
+        check (std::abs (getParam (p, P::noteMapParameterID) - 1.0f) < 0.01f,
+               "v1.1: applying a factory preset does not change the Note Map");
+        sendProgramChange (p, 1);
+        check (std::abs (getParam (p, P::noteMapParameterID) - 1.0f) < 0.01f,
+               "v1.1: a program change does not change the Note Map");
+        auto snap = p.captureParameterSnapshot();    // captured with UJAM active
+        setParam (p, P::noteMapParameterID, 0.0f);   // back to GM by hand
+        p.applyParameterSnapshot (snap);
+        check (std::abs (getParam (p, P::noteMapParameterID) - 0.0f) < 0.01f,
+               "v1.1: applying a snapshot does not change the Note Map");
     }
 
     std::printf ("%d checks, %d failures\n", checks, failures);
