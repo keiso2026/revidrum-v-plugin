@@ -10,7 +10,7 @@
 //   + master row 118 = 456 <= 464, 24 px spare at the bottom;
 //   the version label sits at the very bottom-right (y 464..478),
 //   clear of the master row (ends y 456).
-//   Selector row: preset label 56 + gap 6 + combo 240 = 302 from
+//   Selector row: preset label 56 + gap 6 + trigger 240 = 302 from
 //   the left; ON toggle 76 + gap 8 + A 26 + 4 + copy 28 + 4 + B 26
 //   = 172 from the right; 302 + 172 = 474 <= 848.
 //   Hex row (v1.2.0, nine voices): 9 buttons x 88 + 8 gaps x 7
@@ -45,11 +45,11 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     addAndMakeVisible (presetLabel);
     addAndMakeVisible (presetBox);
     rebuildPresetMenu();
-    presetBox.onChange = [this] { handlePresetSelection(); };
-    // v1.2.1: the preset menu is the editor's own PopupMenu (see
-    // PresetComboBox in the header) so that re-selecting the
-    // currently shown preset is reported like any other choice.
-    presetBox.onShowPopup = [this] { showPresetPopup(); };
+    // v1.2.2: the preset trigger is a plain button (see
+    // PresetMenuButton in the header). Its onClick calls
+    // openPresetMenu() and nothing else - no popup state is
+    // latched anywhere, so the menu opens on every click.
+    presetBox.onClick = [this] { openPresetMenu(); };
     for (auto* b : { &abButtonA, &abButtonB })
     {
         b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3a3a40));
@@ -256,16 +256,19 @@ void ReviDrumVAudioProcessorEditor::updateNoteMapDisplay (bool force)
                           juce::dontSendNotification);
 }
 namespace { constexpr int userPresetIdBase = 1000; constexpr int saveActionId = 9001; constexpr int deleteActionId = 9002; }
-void ReviDrumVAudioProcessorEditor::showPresetPopup()
+void ReviDrumVAudioProcessorEditor::openPresetMenu()
 {
-    // The editor's own preset menu (v1.2.1): the same items and
-    // ids rebuildPresetMenu() puts into the ComboBox, with the
-    // currently shown item ticked. Unlike the ComboBox's built-in
-    // menu, a PopupMenu reports every chosen id - including the
-    // currently shown preset - and reports 0 when dismissed, so
-    // re-selecting applies and cancelling changes nothing.
+    // The editor's own preset menu: same items and ids as the
+    // menu has always carried, with the currently shown item
+    // ticked. A PopupMenu reports EVERY chosen id - including
+    // the currently shown preset - and reports 0 when
+    // dismissed, so re-selecting applies and cancelling changes
+    // nothing (the v1.2.1 behaviour, kept). v1.2.2: this is
+    // reached from a plain button click, with no ComboBox
+    // menuActive latch in between (see the header), so it runs
+    // on every click, indefinitely.
     juce::PopupMenu menu;
-    const int currentId = presetBox.getSelectedId();
+    const int currentId = currentPresetMenuId();
     for (int i = 0; i < factoryPresetNames.size(); ++i)
         menu.addItem (i + 1, factoryPresetNames[i], true, currentId == i + 1);
     if (! userPresetNames.isEmpty())
@@ -278,39 +281,48 @@ void ReviDrumVAudioProcessorEditor::showPresetPopup()
     menu.addSeparator();
     menu.addItem (saveActionId, "Save Current as User Preset...");
     menu.addItem (deleteActionId, "Delete User Preset...");
+    ++presetMenuOpenCount;
     juce::Component::SafePointer<ReviDrumVAudioProcessorEditor> safeThis (this);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetBox),
-                        [safeThis] (int result)
-                        {
-                            if (result == 0) return;   // dismissed: change nothing
-                            if (auto* self = safeThis.getComponent())
-                            {
-                                self->presetBox.setSelectedId (result, juce::dontSendNotification);
-                                self->applyPresetMenuChoice (result);
-                            }
-                        });
+    auto callback = [safeThis] (int result)
+    {
+        if (auto* self = safeThis.getComponent())
+            self->handlePresetMenuResult (result);
+    };
+    if (presetMenuPresenter != nullptr)
+        presetMenuPresenter (menu, callback);   // test hook only
+    else
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetBox), callback);
+}
+void ReviDrumVAudioProcessorEditor::handlePresetMenuResult (int result)
+{
+    if (result == 0) return;   // dismissed: change nothing
+    displayedPresetId = result;
+    applyPresetMenuChoice (result);
+    refreshPresetSelectionDisplay();
+}
+int ReviDrumVAudioProcessorEditor::currentPresetMenuId()
+{
+    if (currentUserPresetName.isNotEmpty()) { const int idx = userPresetNames.indexOf (currentUserPresetName); if (idx >= 0) return userPresetIdBase + idx; currentUserPresetName.clear(); }
+    const int fi = (int) audioProcessor.getValueTreeState().getRawParameterValue (ReviDrumVAudioProcessor::presetParameterID)->load();
+    return juce::jlimit (0, factoryPresetNames.size() - 1, fi) + 1;
 }
 void ReviDrumVAudioProcessorEditor::rebuildPresetMenu()
 {
+    // v1.2.2: the menu items live only in openPresetMenu()'s
+    // PopupMenu now (the trigger button holds no item list), so
+    // rebuilding just refreshes the names and the display.
     userPresetNames = audioProcessor.getUserPresetNames();
-    presetBox.clear (juce::dontSendNotification);
-    for (int i = 0; i < factoryPresetNames.size(); ++i) presetBox.addItem (factoryPresetNames[i], i + 1);
-    if (! userPresetNames.isEmpty()) { presetBox.addSeparator(); presetBox.addSectionHeading ("User Presets"); for (int i = 0; i < userPresetNames.size(); ++i) presetBox.addItem ("User: " + userPresetNames[i], userPresetIdBase + i); }
-    presetBox.addSeparator();
-    presetBox.addItem ("Save Current as User Preset...", saveActionId);
-    presetBox.addItem ("Delete User Preset...", deleteActionId);
     refreshPresetSelectionDisplay();
 }
 void ReviDrumVAudioProcessorEditor::refreshPresetSelectionDisplay()
 {
-    int wantedId = 0;
-    if (currentUserPresetName.isNotEmpty()) { const int idx = userPresetNames.indexOf (currentUserPresetName); if (idx >= 0) wantedId = userPresetIdBase + idx; else currentUserPresetName.clear(); }
-    if (wantedId == 0) { const int fi = (int) audioProcessor.getValueTreeState().getRawParameterValue (ReviDrumVAudioProcessor::presetParameterID)->load(); wantedId = juce::jlimit (0, factoryPresetNames.size() - 1, fi) + 1; }
-    if (presetBox.getSelectedId() != wantedId) presetBox.setSelectedId (wantedId, juce::dontSendNotification);
-}
-void ReviDrumVAudioProcessorEditor::handlePresetSelection()
-{
-    applyPresetMenuChoice (presetBox.getSelectedId());
+    displayedPresetId = currentPresetMenuId();
+    juce::String text;
+    if (displayedPresetId >= userPresetIdBase && displayedPresetId < userPresetIdBase + userPresetNames.size())
+        text = "User: " + userPresetNames[displayedPresetId - userPresetIdBase];
+    else if (displayedPresetId >= 1 && displayedPresetId <= factoryPresetNames.size())
+        text = factoryPresetNames[displayedPresetId - 1];
+    presetBox.setDisplayedText (text);
 }
 void ReviDrumVAudioProcessorEditor::applyPresetMenuChoice (int id)
 {
@@ -398,10 +410,15 @@ void ReviDrumVAudioProcessorEditor::resized()
     auto hexRow = area.removeFromTop (84);
     hexPanel = hexRow.expanded (4, 2);
     {
-        // Nine pads in display order (v1.2.0): 9 x 88 + 8 x 7 = 848.
+        // Nine pads in display order: 9 x 88 + 8 x 7 = 848.
+        // v1.2.2 (user request): the toms run LOW / MID / HIGH
+        // left to right (HIGH and LOW swapped vs v1.2.0). This
+        // is display order ONLY - the array is indexed by voice,
+        // so selection, preview, activity and the note numbers
+        // follow the voice, not the position.
         static const int displayOrder[keisoplug::numDrumVoices] = {
             keisoplug::voiceKick, keisoplug::voiceSnare, keisoplug::voiceSnare2, keisoplug::voiceRim,
-            keisoplug::voiceTomHigh, keisoplug::voiceTomMid, keisoplug::voiceTomLow,
+            keisoplug::voiceTomLow, keisoplug::voiceTomMid, keisoplug::voiceTomHigh,
             keisoplug::voiceHat, keisoplug::voiceCymbal
         };
         int x = hexRow.getX();

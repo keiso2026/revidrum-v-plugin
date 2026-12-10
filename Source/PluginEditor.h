@@ -89,21 +89,53 @@ private:
     float activity = 0.0f;
 };
 
-// Preset menu box (v1.2.1 bugfix). A stock juce::ComboBox never
-// fires onChange when the user re-selects the item that is
-// already selected: ComboBox::setSelectedId suppresses the
-// change notification when the id (and text) are unchanged, so
-// re-selecting the current preset could never re-apply it. This
-// subclass overrides showPopup() - every user route to the menu
-// (mouse, keys, accessibility) funnels through it - and lets the
-// editor show its own PopupMenu instead. A PopupMenu reports
-// EVERY chosen item id, including the currently shown one, and
-// reports 0 when dismissed, so a cancel still changes nothing.
-class PresetComboBox final : public juce::ComboBox
+// Preset menu trigger (v1.2.2 - replaces the v1.2.1
+// PresetComboBox). A stock juce::ComboBox never fires onChange
+// when the user re-selects the item that is already selected
+// (setSelectedId suppresses the unchanged-id notification), so
+// v1.2.1 showed the editor's own PopupMenu from an overridden
+// ComboBox::showPopup(). That backfired: every user route to a
+// ComboBox menu funnels through ComboBox::showPopupIfNotActive,
+// which latches the private menuActive flag and only calls
+// showPopup() while it is false; the STOCK showPopup clears the
+// latch through comboBoxPopupMenuFinishedCallback ->
+// hidePopup(), but the override never did, so after the first
+// menu closed menuActive stayed true forever and no menu ever
+// opened again (user report, v1.2.1 DAW check). This trigger is
+// therefore a plain juce::Button - it carries NO popup state of
+// any kind: every click (mouse, keys, accessibility) fires
+// onClick, and the editor shows its own PopupMenu, which
+// reports EVERY chosen id (including the currently shown
+// preset) and 0 on dismiss. The paint code mimics the old
+// ComboBox box: dark field, preset name on the left, chevron
+// block on the right.
+class PresetMenuButton final : public juce::Button
 {
 public:
-    std::function<void()> onShowPopup;
-    void showPopup() override { if (onShowPopup != nullptr) onShowPopup(); }
+    PresetMenuButton() : juce::Button ({}) {}
+    void setDisplayedText (const juce::String& text) { displayedText = text; repaint(); }
+    juce::String getDisplayedText() const { return displayedText; }
+    void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+    {
+        auto bounds = getLocalBounds().toFloat();
+        g.setColour (juce::Colour (0xff2f3b46));
+        g.fillRoundedRectangle (bounds, 3.0f);
+        g.setColour (juce::Colour (0xff9aa4ac));
+        g.drawRoundedRectangle (bounds.reduced (0.5f), 3.0f, 1.0f);
+        // Chevron block on the right, like the ComboBox arrow.
+        const float arrowW = 26.0f;
+        g.setColour (highlighted || down ? juce::Colour (0xff4da3ff) : juce::Colour (0xff8e8e96));
+        juce::Path arrow;
+        const float cx = bounds.getRight() - arrowW * 0.5f, cy = bounds.getCentreY();
+        arrow.addTriangle (cx - 5.0f, cy - 3.0f, cx + 5.0f, cy - 3.0f, cx, cy + 4.0f);
+        g.fillPath (arrow);
+        g.setColour (juce::Colours::whitesmoke);
+        g.setFont (juce::FontOptions (13.5f));
+        g.drawText (displayedText, getLocalBounds().withWidth ((int) (bounds.getWidth() - arrowW - 4)).reduced (8, 0),
+                    juce::Justification::centredLeft, true);
+    }
+private:
+    juce::String displayedText;
 };
 
 class ReviDrumVAudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
@@ -115,22 +147,43 @@ public:
     void resized() override;
     // Applies one preset-menu choice (factory / user / Save /
     // Delete item id, same ids as the menu carries). Called by
-    // the ComboBox onChange handler and by the editor's own
-    // popup callback; public so the test harness can drive the
-    // exact menu path headlessly.
+    // the editor's popup-result handler; public so the test
+    // harness can drive the exact menu path headlessly.
     void applyPresetMenuChoice (int itemId);
+    // The preset menu path (v1.2.2), public for the tests: the
+    // trigger button's onClick calls openPresetMenu() and
+    // nothing else - there is no latched "menu showing" state
+    // anywhere, so it can be called any number of times and the
+    // presenter is reached every time. The menu's async result
+    // lands in handlePresetMenuResult() (0 = dismissed, change
+    // nothing). getPresetMenuOpenCount() counts how often the
+    // menu was actually presented.
+    void openPresetMenu();
+    void handlePresetMenuResult (int result);
+    int getPresetMenuOpenCount() const noexcept { return presetMenuOpenCount; }
+    // Test hook (same pattern as the DSP's test hooks): replaces
+    // the code that physically shows the menu, so the headless
+    // tests can capture the built menu and feed results back
+    // through handlePresetMenuResult(). Production code never
+    // installs one; the default presenter is PopupMenu::
+    // showMenuAsync targeted at the trigger button.
+    using PresetMenuPresenter = std::function<void (juce::PopupMenu, std::function<void (int)>)>;
+    void setPresetMenuPresenter (PresetMenuPresenter presenter) { presetMenuPresenter = std::move (presenter); }
 private:
     void timerCallback() override;
     void setupRotarySlider (juce::Slider& slider, juce::Label& label, const juce::String& name, int textBoxWidth, int textBoxHeight, bool big);
-    void showPresetPopup();
-    void rebuildPresetMenu(); void refreshPresetSelectionDisplay(); void handlePresetSelection();
+    int currentPresetMenuId();
+    void rebuildPresetMenu(); void refreshPresetSelectionDisplay();
     void saveUserPresetFlow(); void deleteUserPresetFlow(); void updateABButtons();
     void selectVoice (int voice);
     void setNoteMap (int mapIndex);
     void updateNoteMapDisplay (bool force = false);
     ReviDrumVAudioProcessor& audioProcessor;
     juce::Label titleLabel, presetLabel, versionLabel;
-    PresetComboBox presetBox;
+    PresetMenuButton presetBox;
+    int displayedPresetId = 0;   // menu id the trigger currently shows (1-based factory / userPresetIdBase+)
+    int presetMenuOpenCount = 0;
+    PresetMenuPresenter presetMenuPresenter;
     juce::ToggleButton powerToggle { "ON" };
     juce::TextButton abButtonA { "A" }, abCopyButton, abButtonB { "B" };
     juce::StringArray userPresetNames;
