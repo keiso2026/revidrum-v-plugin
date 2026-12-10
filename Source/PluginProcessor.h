@@ -44,6 +44,16 @@ public:
 
     // Editor / test hooks.
     void requestPanic() { panicRequested.store (true); }
+    // GUI preview (v1.2.0): the editor calls this when a hex pad is
+    // clicked. It only stores the voice index in an atomic;
+    // processBlock consumes it at the start of the next block and
+    // triggers the voice (velocity 0.85, default articulation:
+    // hat = Closed, cymbal = Crash). It is not MIDI, is never
+    // recorded, and touches no parameter or preset state.
+    void requestPreview (int voice) { pendingPreview.store (juce::jlimit (0, keisoplug::numDrumVoices - 1, voice)); }
+    // Per-voice activity level for the hex pads' highlight
+    // (v1.2.0), written by the audio thread inside the DSP.
+    float getVoiceActivity (int v) const { return dsp.getActivityLevel (v); }
     keisoplug::PluginDSP& getDSPForTest() { return dsp; }
     bool isVoiceActive (int v) const { return dsp.isVoiceActive (v); }
     int getNoteMap() const { return noteMapParameter != nullptr ? (int) noteMapParameter->load() : 0; }
@@ -85,14 +95,16 @@ public:
         return juce::String (voicePrefix (voice)) + voiceSuffix (paramIndex);
     }
     static juce::String voiceDisplayName (int voice);
-    // Switchable MIDI note map (SPEC 3.5, v1.1.0): returns the
-    // voice index for a note under the given map (noteMapGM /
-    // noteMapUJAM), or -1 for an unmapped note; openHat is set
-    // for the open-hat note (46 in both maps).
-    static int voiceForNote (int noteNumber, bool& openHat, int noteMap);
+    // Switchable MIDI note map (SPEC 3.5; v1.1.0, extended in
+    // v1.2.0): returns the voice index for a note under the given
+    // map (noteMapGM / noteMapUJAM), or -1 for an unmapped note;
+    // articulation receives the voice's articulation for the note
+    // (keisoplug::Articulation: hat 42 = Closed / 44 = Semi-open /
+    // 46 = Open, cymbal 49 = Crash / 51 = Ride, else artDefault).
+    static int voiceForNote (int noteNumber, int& articulation, int noteMap);
     // All note numbers that trigger a voice under the given map,
     // in display order (the first is the "primary" note shown on
-    // the GUI's hex buttons). The hat lists closed then open.
+    // the GUI's hex buttons). The hat lists closed, semi, open.
     static juce::Array<int> notesForVoice (int voice, int noteMap);
 
 private:
@@ -114,6 +126,10 @@ private:
     // triggerAsyncUpdate(); the preset parameter is set on the
     // message thread in applyPendingProgramChange(). -1 = none.
     std::atomic<int> pendingProgram { -1 };
+    // GUI preview request (v1.2.0): written by requestPreview()
+    // from the message thread, consumed at block start in
+    // processBlock. -1 = none.
+    std::atomic<int> pendingPreview { -1 };
     std::atomic<float>* voiceParameters[keisoplug::numDrumVoices][numVoiceParams] = {};
 
     int lastPreset = -1;

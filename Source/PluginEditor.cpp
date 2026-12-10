@@ -13,17 +13,19 @@
 //   Selector row: preset label 56 + gap 6 + combo 240 = 302 from
 //   the left; ON toggle 76 + gap 8 + A 26 + 4 + copy 28 + 4 + B 26
 //   = 172 from the right; 302 + 172 = 474 <= 848.
-//   Hex row: 6 buttons x 133 + 5 gaps x 10 = 848 exactly.
+//   Hex row (v1.2.0, nine voices): 9 buttons x 88 + 8 gaps x 7
+//   = 792 + 56 = 848 exactly.
 //   Voice knob row: 8 cells x 106 = 848 exactly.
 //   Master row: Master cell 106 + Vel Sens cell 106 + gap 16
-//   + PANIC 110 + gap 16 + note-map block 494 = 848 exactly.
-//   Note-map block (v1.1.0, inside the 494 x 118 area): title /
-//   toggle row 22 at the top (title 92 + GM 44 + gap 4 + UJAM 58
-//   = 198 <= 494), then three faint text lines of 18 px each
-//   (22 + 8 + 18 + 2 + 18 + 2 + 18 = 88 <= 118).
-//   Hex buttons are 133 x 84: name (14 pt bold) + note number
-//   (10.5 pt) stack to ~34 px centred, inside the hexagon's flat
-//   middle band - no crowding (checked on the v1.1.0 capture).
+//   + PANIC 64 (v1.2.0: smaller and quieter, pending request) +
+//   gap 16 + note-map block 540 = 848 exactly.
+//   Note-map block (inside the 540 x 118 area): title / toggle
+//   row 22 at the top (title 92 + GM 44 + gap 4 + UJAM 58 = 198
+//   <= 540), gap 6, then four faint text lines of 17 px with
+//   2 px gaps (22 + 6 + 17 x 4 + 2 x 3 = 102 <= 118).
+//   Hex buttons are 88 x 84: name (12 pt bold, up to two lines)
+//   + note number (9.5 pt) stack to ~45 px centred, inside the
+//   hexagon's middle band (checked on the v1.2.0 capture).
 ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProcessor& p)
     : AudioProcessorEditor (&p), audioProcessor (p)
 {
@@ -74,13 +76,17 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     };
     addAndMakeVisible (powerToggle);
     // === PLUGIN-SPECIFIC: voice hex buttons, voice knobs, master row ===
-    static const char* hexText[keisoplug::numDrumVoices] = { "KICK", "SNARE", "TOM H", "TOM M", "TOM L", "HAT" };
+    static const char* hexText[keisoplug::numDrumVoices] = { "KICK", "SNARE", "TOM H", "TOM M", "TOM L", "HAT",
+                                                             "SNARE 2", "RIM", "CYMBAL" };
     for (int v = 0; v < keisoplug::numDrumVoices; ++v)
     {
         voiceButtons[v].setButtonText (hexText[v]);
         voiceButtons[v].setClickingTogglesState (true);
         voiceButtons[v].setRadioGroupId (100);
-        voiceButtons[v].onClick = [this, v] { selectVoice (v); };
+        // Clicking a pad selects the voice AND previews it
+        // (v1.2.0): the preview goes through the processor's
+        // atomic request, consumed at the next block start.
+        voiceButtons[v].onClick = [this, v] { selectVoice (v); audioProcessor.requestPreview (v); };
         addAndMakeVisible (voiceButtons[v]);
     }
     editingLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
@@ -94,8 +100,11 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     setupRotarySlider (velSensSlider.slider, velSensSlider.label, "Vel Sens", 96, 20, false);
     masterAttachment = std::make_unique<SliderAttachment> (apvts, ReviDrumVAudioProcessor::masterParameterID, masterSlider.slider);
     velSensAttachment = std::make_unique<SliderAttachment> (apvts, ReviDrumVAudioProcessor::velSensParameterID, velSensSlider.slider);
-    panicButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff7a2d2d));
-    panicButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    // PANIC (v1.2.0): noticeably smaller and visually quieter -
+    // muted dark red-grey with soft text instead of the old
+    // 110 x 40 bright-red block (pending user request, PROGRESS).
+    panicButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4a3436));
+    panicButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffc9b8b8));
     panicButton.onClick = [this] { audioProcessor.requestPanic(); };
     addAndMakeVisible (panicButton);
     // === Note-map block (v1.1.0): toggle + faint summary ===
@@ -115,13 +124,13 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     }
     noteMapGMButton.onClick = [this] { setNoteMap (ReviDrumVAudioProcessor::noteMapGM); };
     noteMapUJAMButton.onClick = [this] { setNoteMap (ReviDrumVAudioProcessor::noteMapUJAM); };
-    for (auto* l : { &noteMapLine1, &noteMapLine2, &noteMapLine3 })
+    for (auto* l : { &noteMapLine1, &noteMapLine2, &noteMapLine3, &noteMapLine4 })
     {
         l->setFont (juce::FontOptions (12.5f));
         l->setColour (juce::Label::textColourId, juce::Colour (0xff8e8e96));
         addAndMakeVisible (*l);
     }
-    noteMapLine3.setText ("MIDI Program Change 0-11 selects presets 001-012", juce::dontSendNotification);
+    noteMapLine4.setText ("MIDI Program Change 0-11 selects presets 001-012", juce::dontSendNotification);
     updateNoteMapDisplay (true);
     selectVoice (selectedVoice);
     versionLabel.setText ("v" + juce::String (ProjectInfo::versionString), juce::dontSendNotification);
@@ -130,7 +139,7 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     versionLabel.setColour (juce::Label::textColourId, juce::Colours::grey);
     addAndMakeVisible (versionLabel);
     setSize (880, 480); // SPEC section 6 (budget comment above)
-    startTimerHz (15);
+    startTimerHz (30);   // ~30 ms: also polls the pads' activity levels (v1.2.0)
 }
 ReviDrumVAudioProcessorEditor::~ReviDrumVAudioProcessorEditor() { stopTimer(); }
 
@@ -179,6 +188,10 @@ void ReviDrumVAudioProcessorEditor::timerCallback()
     if (powerToggle.getToggleState() != on) powerToggle.setToggleState (on, juce::dontSendNotification);
     updateABButtons();
     updateNoteMapDisplay();
+    // Pad activity highlight (v1.2.0): levels are written by the
+    // audio thread in the DSP; polling them here is read-only.
+    for (int v = 0; v < keisoplug::numDrumVoices; ++v)
+        voiceButtons[v].setActivityLevel (audioProcessor.getVoiceActivity (v));
     if (currentUserPresetName.isEmpty()) refreshPresetSelectionDisplay();
 }
 void ReviDrumVAudioProcessorEditor::setNoteMap (int mapIndex)
@@ -195,13 +208,18 @@ void ReviDrumVAudioProcessorEditor::updateNoteMapDisplay (bool force)
     noteMapGMButton.setToggleState (map == ReviDrumVAudioProcessor::noteMapGM, juce::dontSendNotification);
     noteMapUJAMButton.setToggleState (map == ReviDrumVAudioProcessor::noteMapUJAM, juce::dontSendNotification);
     // Hex buttons: primary note number under the voice name.
-    // Summary block: every voice with all of its note numbers.
-    static const char* shortNames[keisoplug::numDrumVoices] = { "KICK", "SNARE", "TOM H", "TOM M", "TOM L", "HAT" };
-    auto notesText = [map] (int voice)
+    // Summary block: every voice with all of its note numbers,
+    // three lines in pad order (v1.2.0: nine voices - SNARE and
+    // SNARE 2 are separate entries now, the hat lists 42/44/46).
+    static const char* shortNames[keisoplug::numDrumVoices] = { "KICK", "SNARE", "TOM H", "TOM M", "TOM L", "HAT",
+                                                                "SNARE 2", "RIM", "CYMBAL" };
+    auto entry = [map] (int voice)
     {
-        juce::String s;
+        juce::String s = shortNames[voice];
+        s += " ";
+        bool first = true;
         for (int n : ReviDrumVAudioProcessor::notesForVoice (voice, map))
-        { if (s.isNotEmpty()) s += "/"; s += juce::String (n); }
+        { if (! first) s += "/"; s += juce::String (n); first = false; }
         return s;
     };
     for (int v = 0; v < keisoplug::numDrumVoices; ++v)
@@ -209,12 +227,13 @@ void ReviDrumVAudioProcessorEditor::updateNoteMapDisplay (bool force)
         const auto notes = ReviDrumVAudioProcessor::notesForVoice (v, map);
         voiceButtons[v].setNoteText (notes.isEmpty() ? juce::String() : "NOTE " + juce::String (notes.getFirst()));
     }
-    noteMapLine1.setText (juce::String (shortNames[0]) + " " + notesText (0) + "      "
-                        + shortNames[1] + " " + notesText (1) + "      "
-                        + shortNames[2] + " " + notesText (2), juce::dontSendNotification);
-    noteMapLine2.setText (juce::String (shortNames[3]) + " " + notesText (3) + "      "
-                        + shortNames[4] + " " + notesText (4) + "      "
-                        + shortNames[5] + " " + notesText (5), juce::dontSendNotification);
+    using namespace keisoplug;
+    noteMapLine1.setText (entry (voiceKick) + "      " + entry (voiceSnare) + "      " + entry (voiceSnare2),
+                          juce::dontSendNotification);
+    noteMapLine2.setText (entry (voiceRim) + "      " + entry (voiceTomHigh) + "      " + entry (voiceTomMid),
+                          juce::dontSendNotification);
+    noteMapLine3.setText (entry (voiceTomLow) + "      " + entry (voiceHat) + "      " + entry (voiceCymbal),
+                          juce::dontSendNotification);
 }
 namespace { constexpr int userPresetIdBase = 1000; constexpr int saveActionId = 9001; constexpr int deleteActionId = 9002; }
 void ReviDrumVAudioProcessorEditor::rebuildPresetMenu()
@@ -304,10 +323,19 @@ void ReviDrumVAudioProcessorEditor::resized()
     area.removeFromTop (10);
     auto hexRow = area.removeFromTop (84);
     hexPanel = hexRow.expanded (4, 2);
-    for (int v = 0; v < keisoplug::numDrumVoices; ++v)
     {
-        voiceButtons[v].setBounds (hexRow.removeFromLeft (133));
-        hexRow.removeFromLeft (10);
+        // Nine pads in display order (v1.2.0): 9 x 88 + 8 x 7 = 848.
+        static const int displayOrder[keisoplug::numDrumVoices] = {
+            keisoplug::voiceKick, keisoplug::voiceSnare, keisoplug::voiceSnare2, keisoplug::voiceRim,
+            keisoplug::voiceTomHigh, keisoplug::voiceTomMid, keisoplug::voiceTomLow,
+            keisoplug::voiceHat, keisoplug::voiceCymbal
+        };
+        int x = hexRow.getX();
+        for (int v : displayOrder)
+        {
+            voiceButtons[v].setBounds (x, hexRow.getY(), 88, 84);
+            x += 88 + 7;
+        }
     }
     area.removeFromTop (8);
     editingLabel.setBounds (area.removeFromTop (22));
@@ -332,8 +360,9 @@ void ReviDrumVAudioProcessorEditor::resized()
         velSensSlider.slider.setBounds (col.removeFromTop (100));
     }
     masterRow.removeFromLeft (16);
-    panicButton.setBounds (masterRow.removeFromLeft (110).withHeight (40).withY (masterRow.getY() + 39));
-    // Note-map block: the remaining 494 x 118 of the master row.
+    // PANIC (v1.2.0): 64 x 26, vertically centred in the row.
+    panicButton.setBounds (masterRow.removeFromLeft (64).withHeight (26).withY (masterRow.getY() + 46));
+    // Note-map block: the remaining 540 x 118 of the master row.
     masterRow.removeFromLeft (16);
     auto mapArea = masterRow;
     auto mapTop = mapArea.removeFromTop (22);
@@ -341,11 +370,13 @@ void ReviDrumVAudioProcessorEditor::resized()
     noteMapGMButton.setBounds (mapTop.removeFromLeft (44));
     mapTop.removeFromLeft (4);
     noteMapUJAMButton.setBounds (mapTop.removeFromLeft (58));
-    mapArea.removeFromTop (8);
-    noteMapLine1.setBounds (mapArea.removeFromTop (18));
+    mapArea.removeFromTop (6);
+    noteMapLine1.setBounds (mapArea.removeFromTop (17));
     mapArea.removeFromTop (2);
-    noteMapLine2.setBounds (mapArea.removeFromTop (18));
+    noteMapLine2.setBounds (mapArea.removeFromTop (17));
     mapArea.removeFromTop (2);
-    noteMapLine3.setBounds (mapArea.removeFromTop (18));
+    noteMapLine3.setBounds (mapArea.removeFromTop (17));
+    mapArea.removeFromTop (2);
+    noteMapLine4.setBounds (mapArea.removeFromTop (17));
     versionLabel.setBounds (getWidth() - 8 - 70, getHeight() - 16, 70, 14);
 }

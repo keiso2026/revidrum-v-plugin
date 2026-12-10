@@ -83,7 +83,8 @@ juce::AudioParameterFloatAttributes panAttributes()
 
 const char* ReviDrumVAudioProcessor::voicePrefix (int voice)
 {
-    static const char* prefixes[keisoplug::numDrumVoices] = { "kick", "snare", "tomH", "tomM", "tomL", "hat" };
+    static const char* prefixes[keisoplug::numDrumVoices] = { "kick", "snare", "tomH", "tomM", "tomL", "hat",
+                                                              "snare2", "rim", "cymbal" };   // v1.2.0, append-only
     return prefixes[juce::jlimit (0, keisoplug::numDrumVoices - 1, voice)];
 }
 const char* ReviDrumVAudioProcessor::voiceSuffix (int paramIndex)
@@ -94,12 +95,30 @@ const char* ReviDrumVAudioProcessor::voiceSuffix (int paramIndex)
 }
 juce::String ReviDrumVAudioProcessor::voiceDisplayName (int voice)
 {
-    static const char* names[keisoplug::numDrumVoices] = { "Kick", "Snare", "Tom High", "Tom Mid", "Tom Low", "Hi-Hat" };
+    static const char* names[keisoplug::numDrumVoices] = { "Kick", "Snare", "Tom High", "Tom Mid", "Tom Low", "Hi-Hat",
+                                                           "Snare 2", "Rimshot", "Cymbal" };
     return names[juce::jlimit (0, keisoplug::numDrumVoices - 1, voice)];
 }
-int ReviDrumVAudioProcessor::voiceForNote (int noteNumber, bool& openHat, int noteMap)
+int ReviDrumVAudioProcessor::voiceForNote (int noteNumber, int& articulation, int noteMap)
 {
-    openHat = false;
+    articulation = keisoplug::artDefault;
+    // Notes shared by both maps, including all v1.2.0 additions:
+    // rimshot 37, the second snare on 40 (v1.1 had 40 as a snare
+    // alternate; it is now the independent Snare 2 voice), the
+    // semi-open hat on 44 and the cymbal on 49 / 51.
+    switch (noteNumber)
+    {
+        case 35: case 36: return keisoplug::voiceKick;
+        case 37: return keisoplug::voiceRim;
+        case 38: return keisoplug::voiceSnare;
+        case 40: return keisoplug::voiceSnare2;
+        case 42: return keisoplug::voiceHat;
+        case 44: articulation = keisoplug::artSemi; return keisoplug::voiceHat;
+        case 46: articulation = keisoplug::artAlt;  return keisoplug::voiceHat;
+        case 49: return keisoplug::voiceCymbal;
+        case 51: articulation = keisoplug::artAlt;  return keisoplug::voiceCymbal;
+        default: break;
+    }
     if (noteMap == noteMapUJAM)
     {
         // UJAM map (SPEC 3.5, v1.1.0): like GM except the toms sit
@@ -107,28 +126,19 @@ int ReviDrumVAudioProcessor::voiceForNote (int noteNumber, bool& openHat, int no
         // 47 / 48 / 50 trigger nothing in this map.
         switch (noteNumber)
         {
-            case 35: case 36: return keisoplug::voiceKick;
-            case 38: case 40: return keisoplug::voiceSnare;
             case 45: return keisoplug::voiceTomHigh;
             case 43: return keisoplug::voiceTomMid;
             case 41: return keisoplug::voiceTomLow;
-            case 42: return keisoplug::voiceHat;
-            case 46: openHat = true; return keisoplug::voiceHat;
             default: return -1;
         }
     }
-    // GM map (SPEC 3.5, v1.1.0): every drum has its main note plus
-    // the usual GM alternate (kick 35, snare 40, floor/mid/high
-    // tom pairs).
+    // GM map (SPEC 3.5, v1.1.0): the toms have their main note
+    // plus the usual GM alternate (floor/mid/high tom pairs).
     switch (noteNumber)
     {
-        case 35: case 36: return keisoplug::voiceKick;
-        case 38: case 40: return keisoplug::voiceSnare;
         case 48: case 50: return keisoplug::voiceTomHigh;
         case 45: case 47: return keisoplug::voiceTomMid;
         case 41: case 43: return keisoplug::voiceTomLow;
-        case 42: return keisoplug::voiceHat;
-        case 46: openHat = true; return keisoplug::voiceHat;
         default: return -1;
     }
 }
@@ -139,11 +149,14 @@ juce::Array<int> ReviDrumVAudioProcessor::notesForVoice (int voice, int noteMap)
     switch (voice)
     {
         case keisoplug::voiceKick:    return { 35, 36 };
-        case keisoplug::voiceSnare:   return { 38, 40 };
+        case keisoplug::voiceSnare:   return { 38 };
+        case keisoplug::voiceSnare2:  return { 40 };
+        case keisoplug::voiceRim:     return { 37 };
         case keisoplug::voiceTomHigh: return ujam ? juce::Array<int> { 45 } : juce::Array<int> { 48, 50 };
         case keisoplug::voiceTomMid:  return ujam ? juce::Array<int> { 43 } : juce::Array<int> { 45, 47 };
         case keisoplug::voiceTomLow:  return ujam ? juce::Array<int> { 41 } : juce::Array<int> { 41, 43 };
-        case keisoplug::voiceHat:     return { 42, 46 };
+        case keisoplug::voiceHat:     return { 42, 44, 46 };
+        case keisoplug::voiceCymbal:  return { 49, 51 };
         default:                      return {};
     }
 }
@@ -173,8 +186,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReviDrumVAudioProcessor::cre
 
     // Per-voice parameters (SPEC section 4). Pitch ranges differ per
     // voice; every other range is shared.
-    static const float pitchMin[keisoplug::numDrumVoices] = { 25.0f, 80.0f, 60.0f, 45.0f, 35.0f, 80.0f };
-    static const float pitchMax[keisoplug::numDrumVoices] = { 120.0f, 400.0f, 330.0f, 250.0f, 200.0f, 400.0f };
+    static const float pitchMin[keisoplug::numDrumVoices] = { 25.0f, 80.0f, 60.0f, 45.0f, 35.0f, 80.0f,
+                                                              80.0f, 100.0f, 150.0f };   // Snare 2 / Rim / Cymbal (v1.2.0)
+    static const float pitchMax[keisoplug::numDrumVoices] = { 120.0f, 400.0f, 330.0f, 250.0f, 200.0f, 400.0f,
+                                                              400.0f, 800.0f, 800.0f };
     for (int v = 0; v < keisoplug::numDrumVoices; ++v)
     {
         const auto& def = keisoplug::defaultVoiceParams (v);
@@ -317,7 +332,8 @@ const std::array<KitPreset, 12>& kitPresets()
     static const std::array<KitPreset, 12> presets = []
     {
         std::array<KitPreset, 12> all;
-        // 1. Prototype 2026 - the section 4 defaults, unchanged.
+        // 1. Prototype 2026 - the section 4 defaults, unchanged
+        // (v1.2.0: the three new voices also sit at their defaults).
         all[0] = defaultKit();
         // 2. Classic 81 - moderate bend (8 st toms), brighter snare.
         { auto k = defaultKit();
@@ -327,6 +343,9 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomMid, 132, 8, 0.46f, 2800, 20, 45);
           setVoice (k, voiceTomLow, 98, 8, 0.52f, 2400, 20, 45);  k.v[voiceTomLow].pan = 0.30f;
           setVoice (k, voiceHat, 200, 0, 0.05f, 9500, 100, 25);
+          setVoice (k, voiceSnare2, 215, 2, 0.11f, 7800, 62, 65);
+          setVoice (k, voiceRim, 330, 0, 0.05f, 5200, 45, 95);
+          setVoice (k, voiceCymbal, 340, 2, 1.10f, 7500, 45, 55);
           all[1] = k; }
         // 3. Deep Pew - toms Bend 20-24 st, long decays.
         { auto k = defaultKit();
@@ -335,6 +354,9 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomHigh, 180, 24, 0.70f, 3000, 25, 50); k.v[voiceTomHigh].pan = -0.35f;
           setVoice (k, voiceTomMid, 135, 22, 0.80f, 2600, 25, 50);
           setVoice (k, voiceTomLow, 100, 20, 0.90f, 2200, 25, 50);  k.v[voiceTomLow].pan = 0.35f;
+          setVoice (k, voiceSnare2, 175, 4, 0.13f, 5800, 72, 60);
+          setVoice (k, voiceRim, 300, 0, 0.06f, 4800, 50, 90);
+          setVoice (k, voiceCymbal, 300, 3, 1.50f, 6000, 55, 50);
           all[2] = k; }
         // 4. Tight Studio - short decays, low click, bend 5 st.
         { auto k = defaultKit();
@@ -344,6 +366,9 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomMid, 130, 5, 0.22f, 2800, 15, 30);
           setVoice (k, voiceTomLow, 95, 5, 0.25f, 2400, 15, 30);  k.v[voiceTomLow].pan = 0.20f;
           setVoice (k, voiceHat, 200, 0, 0.04f, 9000, 100, 20);
+          setVoice (k, voiceSnare2, 215, 1, 0.06f, 7300, 58, 45);
+          setVoice (k, voiceRim, 340, 0, 0.04f, 5500, 40, 80);
+          setVoice (k, voiceCymbal, 360, 1, 0.55f, 8000, 40, 40);
           k.master = 85.0f;
           all[3] = k; }
         // 5. Big Ballad - low tunings, long tom decays, soft click, wide pans.
@@ -354,6 +379,9 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomMid, 112, 10, 0.90f, 2300, 25, 40);  k.v[voiceTomMid].pan = -0.15f;
           setVoice (k, voiceTomLow, 82, 10, 1.00f, 2000, 25, 40);   k.v[voiceTomLow].pan = 0.45f;
           setVoice (k, voiceHat, 200, 0, 0.06f, 9000, 100, 30);
+          setVoice (k, voiceSnare2, 175, 3, 0.16f, 5200, 75, 50);
+          setVoice (k, voiceRim, 310, 0, 0.06f, 4500, 50, 85);
+          setVoice (k, voiceCymbal, 310, 2, 1.50f, 6500, 50, 45);  k.v[voiceCymbal].pan = 0.15f;
           all[4] = k; }
         // 6. Electro Disco - high kick, short snare, hat forward (+3 dB).
         { auto k = defaultKit();
@@ -363,6 +391,9 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomMid, 132, 9, 0.40f, 2600, 20, 50);
           setVoice (k, voiceTomLow, 98, 9, 0.45f, 2200, 20, 50);
           setVoice (k, voiceHat, 200, 0, 0.045f, 9500, 100, 35); k.v[voiceHat].levelDb = 3.0f;
+          setVoice (k, voiceSnare2, 225, 2, 0.08f, 8200, 66, 80);
+          setVoice (k, voiceRim, 350, 0, 0.045f, 5800, 42, 100);
+          setVoice (k, voiceCymbal, 370, 2, 0.90f, 8500, 42, 60);
           k.master = 85.0f;
           all[5] = k; }
         // 7. Loose & Dark - Noise Tone halved, long kick, bend 10 st.
@@ -373,6 +404,9 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomMid, 124, 10, 0.70f, 1300, 22, 40);
           setVoice (k, voiceTomLow, 92, 10, 0.80f, 1100, 22, 40);
           setVoice (k, voiceHat, 200, 0, 0.05f, 4500, 100, 25);
+          setVoice (k, voiceSnare2, 180, 3, 0.15f, 3100, 72, 50);
+          setVoice (k, voiceRim, 300, 0, 0.06f, 2600, 48, 80);
+          setVoice (k, voiceCymbal, 290, 2, 1.40f, 3800, 55, 40);
           all[6] = k; }
         // 8. All Noise - Noise/Tone 90 %+ on toms and snare.
         { auto k = defaultKit();
@@ -381,6 +415,9 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomHigh, 165, 8, 0.42f, 3000, 92, 40);
           setVoice (k, voiceTomMid, 124, 8, 0.48f, 2600, 92, 40);
           setVoice (k, voiceTomLow, 92, 8, 0.55f, 2200, 90, 40);
+          setVoice (k, voiceSnare2, 190, 3, 0.13f, 6500, 95, 40);
+          setVoice (k, voiceRim, 320, 0, 0.07f, 6000, 90, 50);
+          setVoice (k, voiceCymbal, 330, 2, 1.20f, 7000, 92, 35);
           all[7] = k; }
         // 9. Sub Kick - kick 36 Hz / Bend 20 st, toms low in the mix.
         { auto k = defaultKit();
@@ -390,15 +427,21 @@ const std::array<KitPreset, 12>& kitPresets()
           k.v[voiceTomMid].levelDb = -12.0f;
           k.v[voiceTomLow].levelDb = -12.0f;
           k.v[voiceHat].levelDb = -6.0f;
+          k.v[voiceSnare2].levelDb = -6.0f;
+          k.v[voiceRim].levelDb = -9.0f;
+          k.v[voiceCymbal].levelDb = -9.0f;
           k.master = 85.0f;
           all[8] = k; }
-        // 10. Minimal Electro - kick / snare / hat only, toms muted.
+        // 10. Minimal Electro - kick / snare / hat only, the rest muted.
         { auto k = defaultKit();
           setVoice (k, voiceKick, 65, 12, 0.25f, 2800, 12, 90);
           setVoice (k, voiceSnare, 195, 2, 0.10f, 7200, 70, 70);
           k.v[voiceTomHigh].levelDb = -60.0f;
           k.v[voiceTomMid].levelDb = -60.0f;
           k.v[voiceTomLow].levelDb = -60.0f;
+          k.v[voiceSnare2].levelDb = -60.0f;
+          k.v[voiceRim].levelDb = -60.0f;
+          k.v[voiceCymbal].levelDb = -60.0f;
           k.master = 85.0f;
           all[9] = k; }
         // 11. Timpani Toms - tom bend 2 st, long decays, low noise.
@@ -409,11 +452,16 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomLow, 110, 2, 1.10f, 1400, 8, 35);  k.v[voiceTomLow].pan = 0.30f;
           k.v[voiceSnare].levelDb = -9.0f;
           k.v[voiceHat].levelDb = -9.0f;
+          k.v[voiceSnare2].levelDb = -9.0f;
+          k.v[voiceRim].levelDb = -9.0f;
+          k.v[voiceCymbal].levelDb = -9.0f;
           all[10] = k; }
         // 12. Init Kit - section 4 defaults with Bend 6 st, Click 40 %.
         { auto k = defaultKit();
           for (int i = 0; i < numDrumVoices; ++i) { k.v[i].bend = 6.0f; k.v[i].click = 0.40f; }
           k.v[voiceHat].bend = 0.0f;   // hat Bend is unused; keep it at 0
+          k.v[voiceRim].bend = 0.0f;   // rimshot has no pitch fall
+          k.v[voiceCymbal].bend = 2.0f;   // cymbal keeps only its slight drift
           all[11] = k; }
         return all;
     }();
@@ -485,6 +533,14 @@ void ReviDrumVAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
     if (panicRequested.exchange (false))
         dsp.panic();
 
+    // GUI preview (v1.2.0): consumed at block start (not
+    // sample-accurate within the block - the request comes from a
+    // mouse click, so block granularity is inaudible). Velocity
+    // 0.85, default articulation. Not MIDI: nothing is recorded
+    // and no parameter or preset state changes.
+    if (const int preview = pendingPreview.exchange (-1); preview >= 0)
+        dsp.triggerWithArticulation (preview, 0.85f, keisoplug::artDefault);
+
     const int numSamples = buffer.getNumSamples();
     if (numSamples == 0 || buffer.getNumChannels() < 2)
         return;
@@ -501,10 +557,10 @@ void ReviDrumVAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, ju
 
         if (msg.isNoteOn())
         {
-            bool openHat = false;
-            const int voice = voiceForNote (msg.getNoteNumber(), openHat, noteMap);
+            int articulation = keisoplug::artDefault;
+            const int voice = voiceForNote (msg.getNoteNumber(), articulation, noteMap);
             if (voice >= 0)
-                dsp.trigger (voice, msg.getFloatVelocity(), openHat);
+                dsp.triggerWithArticulation (voice, msg.getFloatVelocity(), articulation);
         }
         else if (msg.isProgramChange())
         {

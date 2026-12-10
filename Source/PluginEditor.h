@@ -8,20 +8,36 @@
 // and Save / Delete actions, A / ">" copy / B buttons (">" is ASCII
 // on purpose: U+2192 showed as "..." in Studio One; width 28 px),
 // ON/OFF toggle, version label bottom-right taken from the project
-// version. Plugin-specific controls: six hexagonal voice-select
-// buttons, the selected voice's 8 knobs (attachments rebind on
-// voice switch), Master / Vel Sens knobs and a PANIC button
-// (SPEC section 6).
+// version. Plugin-specific controls: nine hexagonal voice-select
+// buttons (v1.2.0; clicking one also previews its voice, and a
+// button lights up while its voice sounds), the selected voice's
+// 8 knobs (attachments rebind on voice switch), Master / Vel Sens
+// knobs and a small, quiet PANIC button (SPEC section 6).
 
 // Hexagonal voice-select button (a nod to the hardware's pads; no
 // logo, no trademark text). v1.1.0: the voice's primary MIDI note
 // number is drawn under the name in small, faint text (set via
 // setNoteText; the editor refreshes it when the note map changes).
+// v1.2.0: clicking a pad also previews the voice (handled by the
+// editor), and the pad lights up while its voice sounds. Visual
+// scheme for the two states, kept clearly distinct:
+//   - SELECTED (the voice being edited): solid blue fill.
+//   - ACTIVITY (the voice is sounding, from DAW MIDI or a
+//     preview): a warm amber overlay whose strength follows the
+//     voice's output level, plus an amber glow border. A selected
+//     pad keeps its blue fill and gains only the amber border, so
+//     the two meanings never merge.
 class HexButton final : public juce::Button
 {
 public:
     HexButton() : juce::Button ({}) {}
     void setNoteText (const juce::String& text) { noteText = text; repaint(); }
+    void setActivityLevel (float level)
+    {
+        level = juce::jlimit (0.0f, 1.0f, level);
+        if (std::abs (level - activity) > 0.02f || (level <= 0.001f) != (activity <= 0.001f))
+        { activity = level; repaint(); }
+    }
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         auto bounds = getLocalBounds().toFloat().reduced (1.5f);
@@ -39,26 +55,38 @@ public:
         g.setColour (on ? juce::Colour (0xff4da3ff)
                         : (highlighted || down ? juce::Colour (0xff48484f) : juce::Colour (0xff333338)));
         g.fillPath (hex);
+        // Activity: amber overlay following the output level.
+        if (activity > 0.003f)
+        {
+            g.setColour (juce::Colour (0xffffb74d).withAlpha (0.55f * activity));
+            g.fillPath (hex);
+        }
         g.setColour (juce::Colour (0xff101013));
         g.strokePath (hex, juce::PathStrokeType (1.5f));
-        // Name centred slightly above the middle, note number below
-        // it. The hexagon is 133 x 84, so the two lines (~18 + ~14
-        // px) sit comfortably inside the flat middle band.
+        if (activity > 0.003f)
+        {
+            g.setColour (juce::Colour (0xffffc46b).withAlpha (juce::jmin (1.0f, 0.25f + activity)));
+            g.strokePath (hex, juce::PathStrokeType (2.5f));
+        }
+        // Name above the middle (up to two lines - "SNARE 2" wraps
+        // inside the 88 px hexagon), note number below it.
         const auto area = getLocalBounds();
+        const int midY = area.getY() + area.getHeight() / 2;
         g.setColour (on ? juce::Colours::white : juce::Colours::lightgrey);
-        g.setFont (juce::FontOptions (14.0f, juce::Font::bold));
-        g.drawFittedText (getButtonText(), area.withY (area.getY() + (int) (area.getHeight() * 0.5f) - 19).withHeight (20),
-                          juce::Justification::centred, 1);
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawFittedText (getButtonText(), area.withY (midY - 24).withHeight (32),
+                          juce::Justification::centred, 2);
         if (noteText.isNotEmpty())
         {
             g.setColour (on ? juce::Colour (0xffd6e9ff) : juce::Colour (0xff8e8e96));
-            g.setFont (juce::FontOptions (10.5f));
-            g.drawFittedText (noteText, area.withY (area.getY() + (int) (area.getHeight() * 0.5f) + 2).withHeight (14),
+            g.setFont (juce::FontOptions (9.5f));
+            g.drawFittedText (noteText, area.withY (midY + 9).withHeight (13),
                               juce::Justification::centred, 1);
         }
     }
 private:
     juce::String noteText;
+    float activity = 0.0f;
 };
 
 class ReviDrumVAudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
@@ -93,7 +121,8 @@ private:
     juce::TextButton panicButton { "PANIC" };
     // Note-map block (v1.1.0): GM/UJAM toggle + faint summary of
     // the current map, in the master row's empty right area.
-    juce::Label noteMapTitleLabel, noteMapLine1, noteMapLine2, noteMapLine3;
+    // v1.2.0: three summary lines plus the program-change note.
+    juce::Label noteMapTitleLabel, noteMapLine1, noteMapLine2, noteMapLine3, noteMapLine4;
     juce::TextButton noteMapGMButton { "GM" }, noteMapUJAMButton { "UJAM" };
     int lastNoteMapDisplayed = -1;
     int selectedVoice = keisoplug::voiceTomLow;
