@@ -94,14 +94,14 @@ inline const VoiceParams& defaultVoiceParams (int voice)
     static const VoiceParams table[numDrumVoices] = {
         {  48.0f, 16.0f, 0.30f, 2500.0f, 0.15f, 0.90f, 0.0f,  0.00f },  // Kick
         { 185.0f,  3.0f, 0.11f, 6500.0f, 0.72f, 0.70f, 0.0f,  0.00f },  // Snare
-        { 165.0f, 12.0f, 0.42f, 3000.0f, 0.22f, 0.50f, 0.0f, -0.25f },  // Tom High
-        { 124.0f, 12.0f, 0.48f, 2600.0f, 0.22f, 0.50f, 0.0f,  0.00f },  // Tom Mid
-        {  92.0f, 12.0f, 0.55f, 2200.0f, 0.22f, 0.50f, 0.0f,  0.25f },  // Tom Low
+        { 165.0f, 12.0f, 0.35f, 3000.0f, 0.22f, 0.50f, 0.0f, -0.25f },  // Tom High (Decay 0.42 -> 0.35 in v1.2.1)
+        { 124.0f, 12.0f, 0.40f, 2600.0f, 0.22f, 0.50f, 0.0f,  0.00f },  // Tom Mid  (Decay 0.48 -> 0.40 in v1.2.1)
+        {  92.0f, 12.0f, 0.45f, 2200.0f, 0.22f, 0.50f, 0.0f,  0.25f },  // Tom Low  (Decay 0.55 -> 0.45 in v1.2.1)
         { 200.0f,  0.0f, 0.05f, 9000.0f, 1.00f, 0.30f, 0.0f,  0.00f },  // Hi-Hat
         // v1.2.0 voices:
-        { 210.0f,  3.0f, 0.09f, 6500.0f, 0.72f, 0.70f, 0.0f,  0.00f },  // Snare 2 (tighter, higher snare)
+        { 235.0f,  2.0f, 0.075f, 7800.0f, 0.58f, 0.85f, 0.0f,  0.00f },  // Snare 2 (v1.2.1: clearly distinct from Snare - higher crack, tighter, brighter, drier; was 210/3/0.09/6500/72/70 in v1.2.0, a near-copy of Snare)
         { 320.0f,  0.0f, 0.05f, 5000.0f, 0.45f, 1.00f, 0.0f,  0.00f },  // Rimshot (short, click-heavy)
-        { 330.0f,  2.0f, 1.20f, 7000.0f, 0.50f, 0.60f, 0.0f,  0.00f },  // Cymbal (partial-cluster base 330 Hz)
+        { 330.0f,  2.0f, 2.20f, 7000.0f, 0.50f, 0.60f, 0.0f,  0.00f },  // Cymbal (partial-cluster base 330 Hz; Decay 1.20 -> 2.20 in v1.2.1 - crashes ring for seconds)
     };
     return table[juce::jlimit (0, numDrumVoices - 1, voice)];
 }
@@ -138,16 +138,17 @@ inline float attackPulseDepth (int voice)
     }
 }
 
-// Open hat decay multiplier. SPEC section 4's table lists the hat
-// Decay default as "0.05 C / 0.60 O", i.e. the open decay is the
-// knob value x 12 (the section text's "x 8" would give 0.40 s and
-// contradicts the table's 0.60 s; the table values win - see
-// PROGRESS.md).
-inline constexpr float hatOpenDecayMultiplier = 12.0f;
+// Open hat decay multiplier. v1.2.0 used x 12 (SPEC section 4's
+// table value "0.05 C / 0.60 O" won over the section text's
+// "x 8"). v1.2.1 (user request, 2026-12-10): the factory decay
+// times felt too long overall, so the open hat is shortened to
+// x 8 - 0.40 s at the default 0.05 s knob. The knob values
+// themselves are unchanged, so Closed / Semi are unaffected.
+inline constexpr float hatOpenDecayMultiplier = 8.0f;
 
 // Semi-open hat (v1.2.0, note 44): decay multiplier between Closed
-// (x 1) and Open (x 12) - the knob value x 4 (default 0.05 s ->
-// 0.20 s semi-open, 0.60 s open).
+// (x 1) and Open (x 8 since v1.2.1) - the knob value x 4
+// (default 0.05 s -> 0.20 s semi-open, 0.40 s open).
 inline constexpr float hatSemiDecayMultiplier = 4.0f;
 
 // Cymbal articulations (v1.2.0). Crash and Ride share one voice
@@ -158,13 +159,59 @@ inline constexpr float cymbalCrashPitchRatio = 0.80f;
 inline constexpr float cymbalCrashDecayRatio = 1.00f;
 inline constexpr float cymbalRidePitchRatio  = 1.30f;
 inline constexpr float cymbalRideDecayRatio  = 0.65f;
-// Inharmonic partial cluster of the metallic engine (ratios to
-// the base frequency), with per-partial level and decay ratio
-// (higher partials are quieter and die sooner, as in real metal).
-inline constexpr int   cymbalNumPartials = 6;
-inline constexpr float cymbalPartialRatios[cymbalNumPartials] = { 1.00f, 1.34f, 1.65f, 2.14f, 2.91f, 3.90f };
-inline constexpr float cymbalPartialAmps[cymbalNumPartials]   = { 1.00f, 0.72f, 0.56f, 0.42f, 0.30f, 0.20f };
-inline constexpr float cymbalPartialDecay[cymbalNumPartials]  = { 1.00f, 0.82f, 0.66f, 0.50f, 0.36f, 0.25f };
+// Cymbal partial cluster (v1.2.1 engine - replaces the v1.2.0
+// six-partial cluster, which read as a generic metal hit rather
+// than a cymbal). 28 inharmonic partials are log-spread from the
+// base frequency up to ~22x with a deterministic scatter
+// (fixed-seed LCG: the table is identical on every run and
+// platform, there is no runtime randomness in the ratios).
+// Higher partials are quieter and decay faster; the low cluster
+// sustains. Five partials get a near-twin a fraction of a
+// percent away with matched decay: their interference beating
+// (a few Hz) is the cymbal's shimmer - it comes from the
+// partial structure itself, not from any LFO. Amplitudes are
+// normalised so the cluster sums to ~3.2 (the v1.2.0 cluster's
+// sum), keeping the voice's overall level comparable.
+inline constexpr int cymbalNumPartials = 28;
+struct CymbalPartial { float ratio, amp, decayRatio; };
+inline const CymbalPartial* cymbalPartialTable()
+{
+    static const auto table = []
+    {
+        std::array<CymbalPartial, cymbalNumPartials> t {};
+        juce::uint32 seed = 0x2545F491u;
+        auto frand = [&seed]
+        {
+            seed = seed * 1664525u + 1013904223u;
+            return (float) ((seed >> 9) & 0x7FFFFFu) / 8388608.0f;
+        };
+        for (int i = 0; i < cymbalNumPartials; ++i)
+        {
+            const float f = (float) i / (float) (cymbalNumPartials - 1);
+            float ratio = std::exp (std::log (22.0f) * std::pow (f, 1.12f));
+            ratio *= 0.97f + 0.06f * frand();
+            if (i == 0) ratio = 1.0f;
+            float amp = 1.0f / (1.0f + 0.85f * std::log2 (ratio));
+            amp *= 0.82f + 0.36f * frand();
+            const float dr = 1.12f * std::pow (ratio, -0.52f) * (0.85f + 0.30f * frand());
+            t[(size_t) i] = { ratio, amp, juce::jlimit (0.06f, 1.0f, dr) };
+        }
+        t[0].decayRatio = 1.0f;
+        // Beating pairs: slots 5 / 10 / 15 / 20 / 25 become
+        // near-twins of the partial just below them.
+        for (int dst : { 5, 10, 15, 20, 25 })
+        {
+            const auto src = t[(size_t) (dst - 1)];
+            t[(size_t) dst] = { src.ratio * (1.004f + 0.009f * frand()), src.amp * 0.85f, src.decayRatio };
+        }
+        float sumAmp = 0.0f;
+        for (const auto& p : t) sumAmp += p.amp;
+        const float norm = 3.2f / sumAmp;
+        for (auto& p : t) p.amp *= norm;
+        return t;
+    }();
+    return table.data();
+}
 
 class PluginDSP
 {
@@ -304,6 +351,39 @@ public:
         v.capPitchEff = v.capPitch * pitchMul;
         v.capDecayEff = v.capDecay * decayMul;
 
+        // Cymbal hit setup (v1.2.1 engine): per-partial values are
+        // precomputed here so the render loop stays simple.
+        if (voiceIndex == voiceCymbal)
+        {
+            const auto* table = cymbalPartialTable();
+            const bool ride = articulation == artAlt;
+            // Velocity brightness: soft hits tilt the cluster
+            // darker (high partials pulled down exponentially).
+            const float tilt = 0.38f * (1.0f - shaped);
+            for (int i = 0; i < cymbalNumPartials; ++i)
+            {
+                float amp = table[i].amp * std::exp (-(table[i].ratio - 1.0f) * tilt);
+                float decayRatio = table[i].decayRatio;
+                // Ride ping: the three lowest partials - the
+                // defined "ping" cluster around the base - are
+                // emphasised and ring a little longer. The Crash
+                // instead lets the whole cluster erupt at once.
+                if (ride && i < 3) { amp *= 1.6f; decayRatio = juce::jmin (1.15f, decayRatio * 1.25f); }
+                v.cymRatio[i] = table[i].ratio;
+                v.cymAmp[i] = amp;
+                v.cymInvDecay[i] = 1.0f / std::max (0.01f, v.capDecayEff * decayRatio);
+            }
+            // Wash setup: Noise Tone is the highpass cutoff,
+            // scaled by velocity (soft hits are darker); a
+            // one-pole lowpass at 2x the cutoff band-shapes the
+            // top; the Ride's wash level sits below the Crash's.
+            v.cymWashCutoff = juce::jlimit (800.0f, 16000.0f, v.capNoiseTone * (0.55f + 0.45f * shaped));
+            v.cymWashLpAlpha = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi
+                                        * (double) juce::jlimit (1000.0f, 16000.0f, v.cymWashCutoff * 2.0f) / sampleRate));
+            v.cymWashLevel = ride ? 0.55f : 1.0f;
+            v.cymWashLpState = 0.0f;
+        }
+
         // Hardware character (v1.2.0): the attack pulse depth is
         // fixed per voice type and scaled by the shaped velocity
         // at render time; the snare modulation depth is ~50 % on
@@ -436,6 +516,18 @@ private:
         int articulation = artDefault;
         double phase = 0.0;
         double cymPhase[cymbalNumPartials] = {};   // cymbal engine only
+        // Cymbal hit setup, computed at trigger time (v1.2.1):
+        // per-partial ratio, amplitude (velocity brightness tilt
+        // and the Ride ping boost included) and inverse decay
+        // time, so the render loop needs no std::pow - the
+        // shaped envelope's u^2.5 is evaluated as u*u*sqrt(u).
+        float cymRatio[cymbalNumPartials] = {};
+        float cymAmp[cymbalNumPartials] = {};
+        float cymInvDecay[cymbalNumPartials] = {};
+        float cymWashCutoff = 7000.0f;   // velocity-scaled at trigger
+        float cymWashLpState = 0.0f;
+        float cymWashLpAlpha = 0.0f;
+        float cymWashLevel = 1.0f;       // Ride sits lower than Crash
         double timeSec = 0.0;
         // Captured at trigger time.
         float capPitch = 92.0f, capBend = 12.0f, capDecay = 0.55f;
@@ -479,16 +571,23 @@ private:
         return s * (0.8f + 0.2f * std::tanh ((ax - 0.8f) / 0.2f));
     }
 
-    // Cymbal engine (v1.2.0): a cluster of six inharmonic partials
-    // (ratios/amps/decays in the constants above) plus highpassed
-    // noise. The knob mapping differs from the drum modules:
+    // Cymbal engine (v1.2.1 - replaces the v1.2.0 six-partial
+    // cluster, which the user found read as a generic metal hit
+    // rather than a cymbal). 28 inharmonic partials with beating
+    // pairs (cymbalPartialTable above) plus a band-shaped noise
+    // wash. The knob mapping differs from the drum modules:
     // Pitch = the cluster's base frequency, Bend = a slight
-    // downward drift of all partials (same bend-envelope shape as
-    // the drums), Noise Tone = the noise highpass cutoff. Each
-    // partial carries its OWN decay envelope (higher partials die
-    // sooner), so there is no single amp envelope at the end; the
-    // Crash/Ride pitch and decay ratios were captured at trigger
-    // time into capPitchEff / capDecayEff.
+    // downward drift of the whole cluster (same bend-envelope
+    // shape as the drums), Noise Tone = the wash's highpass
+    // cutoff. Balance over time: the partials dominate the
+    // attack (each has its own decay - high partials die fast,
+    // the low cluster sustains), while the wash decays on the
+    // full Decay time like the lowest partials but starts from a
+    // ~4 ms fade-in, so its SHARE grows through the tail - the
+    // wash carries the tail. Crash = the full cluster erupts at
+    // once, Decay at face value; Ride = an emphasised low
+    // "ping" cluster, a quieter wash and the shorter decay
+    // ratio (all set up at trigger time).
     float renderCymbal (Voice& v, double invSr)
     {
         const double t = v.timeSec;
@@ -501,7 +600,7 @@ private:
             return 0.0f;
         }
 
-        // --- Partials with a slight downward pitch drift ---
+        // --- Partial cluster with a slight downward drift ---
         const double tauBend = std::max (0.55 * decay, 0.005);
         const double drift = std::pow (2.0, (double) v.capBend * std::exp (-t / tauBend) / 12.0);
         const double maxFreq = sampleRate * 0.45;
@@ -509,26 +608,37 @@ private:
         for (int i = 0; i < cymbalNumPartials; ++i)
         {
             const double freq = juce::jlimit (20.0, maxFreq,
-                (double) v.capPitchEff * (double) cymbalPartialRatios[i] * drift);
+                (double) v.capPitchEff * (double) v.cymRatio[i] * drift);
             v.cymPhase[i] += juce::MathConstants<double>::twoPi * freq * invSr;
             if (v.cymPhase[i] > juce::MathConstants<double>::twoPi * 4096.0)
                 v.cymPhase[i] = std::fmod (v.cymPhase[i], juce::MathConstants<double>::twoPi);
-            partials += cymbalPartialAmps[i] * (float) std::sin (v.cymPhase[i])
-                      * decayEnv (t, decay * (double) cymbalPartialDecay[i]);
+            // The shared shaped decay envelope (as decayEnv),
+            // evaluated without std::pow: u^2.5 == u*u*sqrt(u),
+            // with the per-partial inverse decay precomputed at
+            // trigger time.
+            const double u = t * (double) v.cymInvDecay[i];
+            const double e = -4.605170185988092 * u * u * std::sqrt (u);
+            const float env = e < -30.0 ? 0.0f : (float) std::exp (e);
+            partials += v.cymAmp[i] * (float) std::sin (v.cymPhase[i]) * env;
         }
-        partials *= 0.45f;   // the six amps sum to ~3.2; keep the level comparable to the drums
+        partials *= 0.45f;   // cluster amps sum to ~3.2, as in v1.2.0
 
-        // --- Noise: highpassed, Noise Tone is the cutoff ---
+        // --- Wash: highpass pair at the (velocity-scaled) Noise
+        // Tone cutoff, one-pole lowpass above it, ~4 ms fade-in,
+        // decaying on the full Decay time ---
         const float white = v.rngNoise.nextFloat() * 2.0f - 1.0f;
-        const float fc = juce::jlimit (800.0f, 16000.0f, v.capNoiseTone);
         v.lp1.setType (juce::dsp::StateVariableTPTFilterType::highpass);
         v.lp2.setType (juce::dsp::StateVariableTPTFilterType::highpass);
-        v.lp1.setCutoffFrequency (fc);
-        v.lp2.setCutoffFrequency (fc);
+        v.lp1.setCutoffFrequency (v.cymWashCutoff);
+        v.lp2.setCutoffFrequency (v.cymWashCutoff);
         v.lp1.setResonance (0.707f);
         v.lp2.setResonance (0.707f);
-        const float noiseSig = v.lp2.processSample (0, v.lp1.processSample (0, white))
-                             * decayEnv (t, decay * 0.9);
+        float washSig = v.lp2.processSample (0, v.lp1.processSample (0, white));
+        v.cymWashLpState += v.cymWashLpAlpha * (washSig - v.cymWashLpState);
+        const float noiseSig = v.cymWashLpState
+                             * decayEnv (t, decay)
+                             * (float) (1.0 - std::exp (-t / 0.004))
+                             * v.cymWashLevel;
 
         // --- Click: same 3 ms burst as the drums ---
         float clickSig = 0.0f;

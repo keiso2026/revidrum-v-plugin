@@ -61,6 +61,13 @@ public:
     // handleAsyncUpdate() on the message thread; the test harness
     // calls it directly to perform the same deferred step.
     void applyPendingProgramChange();
+    // GUI preset-menu re-selection (v1.2.1 bugfix): choosing the
+    // factory preset that is ALREADY current changes no parameter
+    // value, so the processBlock change poll (applyPresetIfChanged)
+    // would never re-apply it. The editor calls this right after
+    // setting the preset parameter from the menu; the next
+    // processBlock then applies that preset once more.
+    void requestPresetReapply (int index) { pendingPresetReapply.store (juce::jlimit (0, 11, index)); }
 
     keisoplug::ParameterSnapshot captureParameterSnapshot();
     void applyParameterSnapshot (const keisoplug::ParameterSnapshot& snapshot);
@@ -126,6 +133,9 @@ private:
     // triggerAsyncUpdate(); the preset parameter is set on the
     // message thread in applyPendingProgramChange(). -1 = none.
     std::atomic<int> pendingProgram { -1 };
+    // Editor-requested re-application of the current factory
+    // preset (v1.2.1); consumed by applyPresetIfChanged().
+    std::atomic<int> pendingPresetReapply { -1 };
     // GUI preview request (v1.2.0): written by requestPreview()
     // from the message thread, consumed at block start in
     // processBlock. -1 = none.

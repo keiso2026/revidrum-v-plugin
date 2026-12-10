@@ -89,6 +89,23 @@ private:
     float activity = 0.0f;
 };
 
+// Preset menu box (v1.2.1 bugfix). A stock juce::ComboBox never
+// fires onChange when the user re-selects the item that is
+// already selected: ComboBox::setSelectedId suppresses the
+// change notification when the id (and text) are unchanged, so
+// re-selecting the current preset could never re-apply it. This
+// subclass overrides showPopup() - every user route to the menu
+// (mouse, keys, accessibility) funnels through it - and lets the
+// editor show its own PopupMenu instead. A PopupMenu reports
+// EVERY chosen item id, including the currently shown one, and
+// reports 0 when dismissed, so a cancel still changes nothing.
+class PresetComboBox final : public juce::ComboBox
+{
+public:
+    std::function<void()> onShowPopup;
+    void showPopup() override { if (onShowPopup != nullptr) onShowPopup(); }
+};
+
 class ReviDrumVAudioProcessorEditor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
@@ -96,9 +113,16 @@ public:
     ~ReviDrumVAudioProcessorEditor() override;
     void paint (juce::Graphics& g) override;
     void resized() override;
+    // Applies one preset-menu choice (factory / user / Save /
+    // Delete item id, same ids as the menu carries). Called by
+    // the ComboBox onChange handler and by the editor's own
+    // popup callback; public so the test harness can drive the
+    // exact menu path headlessly.
+    void applyPresetMenuChoice (int itemId);
 private:
     void timerCallback() override;
     void setupRotarySlider (juce::Slider& slider, juce::Label& label, const juce::String& name, int textBoxWidth, int textBoxHeight, bool big);
+    void showPresetPopup();
     void rebuildPresetMenu(); void refreshPresetSelectionDisplay(); void handlePresetSelection();
     void saveUserPresetFlow(); void deleteUserPresetFlow(); void updateABButtons();
     void selectVoice (int voice);
@@ -106,7 +130,7 @@ private:
     void updateNoteMapDisplay (bool force = false);
     ReviDrumVAudioProcessor& audioProcessor;
     juce::Label titleLabel, presetLabel, versionLabel;
-    juce::ComboBox presetBox;
+    PresetComboBox presetBox;
     juce::ToggleButton powerToggle { "ON" };
     juce::TextButton abButtonA { "A" }, abCopyButton, abButtonB { "B" };
     juce::StringArray userPresetNames;

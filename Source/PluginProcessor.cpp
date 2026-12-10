@@ -204,7 +204,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReviDrumVAudioProcessor::cre
         addParam (idxBend, "Bend", juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), def.bend,
                   juce::AudioParameterFloatAttributes().withLabel ("st")
                       .withStringFromValueFunction ([] (float val, int) { return juce::String (val, 1) + " st"; }));
-        addParam (idxDecay, "Decay", logRange (0.03f, 1.50f, 0.001f), def.decay, secAttributes());
+        // v1.2.1: the Cymbal's Decay range extends to 4.0 s (its
+        // default rose to 2.2 s - crash cymbals ring for seconds,
+        // which the shared 1.5 s cap made impossible). This is a
+        // deliberate, user-requested change: the normalised
+        // mapping of this ONE parameter differs from v1.2.0, so
+        // an old project's cymbal Decay reads back differently.
+        addParam (idxDecay, "Decay", v == keisoplug::voiceCymbal ? logRange (0.03f, 4.00f, 0.001f)
+                                                                 : logRange (0.03f, 1.50f, 0.001f),
+                  def.decay, secAttributes());
         addParam (idxNoiseTone, "Noise Tone", logRange (400.0f, 12000.0f, 1.0f), def.noiseTone, hzAttributes());
         addParam (idxNoiseMix, "Noise/Tone", juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), def.noiseMix * 100.0f, pctAttributes());
         addParam (idxClick, "Click", juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), def.click * 100.0f, pctAttributes());
@@ -271,7 +279,17 @@ bool ReviDrumVAudioProcessor::loadUserPreset (const juce::String& n) { keisoplug
 
 void ReviDrumVAudioProcessor::applyPresetIfChanged()
 {
-    const int p = (int) presetParameter->load(); if (lastPreset < 0) { lastPreset = p; return; } if (p == lastPreset) return; lastPreset = p;
+    const int p = (int) presetParameter->load();
+    if (lastPreset < 0) { lastPreset = p; pendingPresetReapply.exchange (-1); return; }
+    // v1.2.1: an explicit re-apply request for the current preset
+    // (the editor's menu re-selection) applies it even though the
+    // preset parameter value itself did not change. A request for
+    // any other index is stale (the parameter moved on) and is
+    // dropped; the normal change path below handles that case, so
+    // a preset is still applied exactly once per change.
+    const bool reapply = pendingPresetReapply.exchange (-1) == p;
+    if (p == lastPreset && ! reapply) return;
+    lastPreset = p;
     applyFactoryPreset (p);
 }
 
@@ -305,6 +323,24 @@ void ReviDrumVAudioProcessor::handleAsyncUpdate()
 // Factory presets (SPEC section 5). A preset sets ALL voices plus
 // Master / Vel Sens (a whole kit). Built by starting from the SPEC
 // section 4 defaults and overriding the fields each kit changes.
+// v1.2.1 (user request): every preset's TOM decays were scaled
+// to ~75 % of their v1.2.0 values (the factory decays felt too
+// long); presets 001 / 009 / 010 / 012 take their tom decays
+// from the section 4 defaults, which were shortened the same way
+// (Tom High / Mid / Low 0.42 / 0.48 / 0.55 -> 0.35 / 0.40 / 0.45).
+// No other preset value changed.
+// v1.2.1 (user report): SNARE 2 was a near-copy of SNARE in
+// every preset (in 003 / 005 / 007 / 008 within 5 Hz). The
+// pairs were redesigned so each kit has a deliberate division
+// of roles - SNARE is the main backbeat, SNARE 2 a contrasting
+// second snare (usually higher, tighter, brighter and drier;
+// 003 gets a deeper, fatter second snare instead). The two
+// voices' DEFAULTS were also separated (Snare 2: 210/3/0.09/
+// 6500/72/70 -> 235/2/0.075/7800/58/85), which covers presets
+// 001 / 009 / 011 / 012. A regression test asserts the pairs
+// can never silently re-duplicate. Cymbal decays were also
+// lengthened towards the new 2.2 s default (crash-oriented
+// kits 1.8-2.6 s; Tight Studio keeps a shorter 0.9 s).
 // =====================================================================
 namespace
 {
@@ -339,85 +375,85 @@ const std::array<KitPreset, 12>& kitPresets()
         { auto k = defaultKit();
           setVoice (k, voiceKick, 55, 12, 0.28f, 2800, 12, 80);
           setVoice (k, voiceSnare, 190, 2, 0.13f, 7500, 65, 60);
-          setVoice (k, voiceTomHigh, 175, 8, 0.40f, 3200, 20, 45); k.v[voiceTomHigh].pan = -0.30f;
-          setVoice (k, voiceTomMid, 132, 8, 0.46f, 2800, 20, 45);
-          setVoice (k, voiceTomLow, 98, 8, 0.52f, 2400, 20, 45);  k.v[voiceTomLow].pan = 0.30f;
+          setVoice (k, voiceTomHigh, 175, 8, 0.30f, 3200, 20, 45); k.v[voiceTomHigh].pan = -0.30f;
+          setVoice (k, voiceTomMid, 132, 8, 0.35f, 2800, 20, 45);
+          setVoice (k, voiceTomLow, 98, 8, 0.39f, 2400, 20, 45);  k.v[voiceTomLow].pan = 0.30f;
           setVoice (k, voiceHat, 200, 0, 0.05f, 9500, 100, 25);
-          setVoice (k, voiceSnare2, 215, 2, 0.11f, 7800, 62, 65);
+          setVoice (k, voiceSnare2, 240, 2, 0.095f, 8200, 55, 75); k.v[voiceSnare2].pan = 0.10f;
           setVoice (k, voiceRim, 330, 0, 0.05f, 5200, 45, 95);
-          setVoice (k, voiceCymbal, 340, 2, 1.10f, 7500, 45, 55);
+          setVoice (k, voiceCymbal, 340, 2, 2.00f, 7500, 45, 55);
           all[1] = k; }
         // 3. Deep Pew - toms Bend 20-24 st, long decays.
         { auto k = defaultKit();
           setVoice (k, voiceKick, 50, 18, 0.35f, 2400, 15, 85);
           setVoice (k, voiceSnare, 180, 4, 0.12f, 6000, 70, 65);
-          setVoice (k, voiceTomHigh, 180, 24, 0.70f, 3000, 25, 50); k.v[voiceTomHigh].pan = -0.35f;
-          setVoice (k, voiceTomMid, 135, 22, 0.80f, 2600, 25, 50);
-          setVoice (k, voiceTomLow, 100, 20, 0.90f, 2200, 25, 50);  k.v[voiceTomLow].pan = 0.35f;
-          setVoice (k, voiceSnare2, 175, 4, 0.13f, 5800, 72, 60);
+          setVoice (k, voiceTomHigh, 180, 24, 0.53f, 3000, 25, 50); k.v[voiceTomHigh].pan = -0.35f;
+          setVoice (k, voiceTomMid, 135, 22, 0.60f, 2600, 25, 50);
+          setVoice (k, voiceTomLow, 100, 20, 0.68f, 2200, 25, 50);  k.v[voiceTomLow].pan = 0.35f;
+          setVoice (k, voiceSnare2, 150, 5, 0.17f, 4800, 78, 55);
           setVoice (k, voiceRim, 300, 0, 0.06f, 4800, 50, 90);
-          setVoice (k, voiceCymbal, 300, 3, 1.50f, 6000, 55, 50);
+          setVoice (k, voiceCymbal, 300, 3, 2.40f, 6000, 55, 50);
           all[2] = k; }
         // 4. Tight Studio - short decays, low click, bend 5 st.
         { auto k = defaultKit();
           setVoice (k, voiceKick, 60, 6, 0.15f, 3000, 10, 50);
           setVoice (k, voiceSnare, 200, 1, 0.07f, 7000, 60, 40);
-          setVoice (k, voiceTomHigh, 170, 5, 0.20f, 3200, 15, 30); k.v[voiceTomHigh].pan = -0.20f;
-          setVoice (k, voiceTomMid, 130, 5, 0.22f, 2800, 15, 30);
-          setVoice (k, voiceTomLow, 95, 5, 0.25f, 2400, 15, 30);  k.v[voiceTomLow].pan = 0.20f;
+          setVoice (k, voiceTomHigh, 170, 5, 0.15f, 3200, 15, 30); k.v[voiceTomHigh].pan = -0.20f;
+          setVoice (k, voiceTomMid, 130, 5, 0.17f, 2800, 15, 30);
+          setVoice (k, voiceTomLow, 95, 5, 0.19f, 2400, 15, 30);  k.v[voiceTomLow].pan = 0.20f;
           setVoice (k, voiceHat, 200, 0, 0.04f, 9000, 100, 20);
-          setVoice (k, voiceSnare2, 215, 1, 0.06f, 7300, 58, 45);
+          setVoice (k, voiceSnare2, 255, 1, 0.05f, 8600, 48, 70);
           setVoice (k, voiceRim, 340, 0, 0.04f, 5500, 40, 80);
-          setVoice (k, voiceCymbal, 360, 1, 0.55f, 8000, 40, 40);
+          setVoice (k, voiceCymbal, 360, 1, 0.90f, 8000, 40, 40);
           k.master = 85.0f;
           all[3] = k; }
         // 5. Big Ballad - low tunings, long tom decays, soft click, wide pans.
         { auto k = defaultKit();
           setVoice (k, voiceKick, 42, 14, 0.45f, 2000, 18, 60);
           setVoice (k, voiceSnare, 170, 3, 0.18f, 5500, 75, 50);
-          setVoice (k, voiceTomHigh, 150, 10, 0.80f, 2600, 25, 40); k.v[voiceTomHigh].pan = -0.50f;
-          setVoice (k, voiceTomMid, 112, 10, 0.90f, 2300, 25, 40);  k.v[voiceTomMid].pan = -0.15f;
-          setVoice (k, voiceTomLow, 82, 10, 1.00f, 2000, 25, 40);   k.v[voiceTomLow].pan = 0.45f;
+          setVoice (k, voiceTomHigh, 150, 10, 0.60f, 2600, 25, 40); k.v[voiceTomHigh].pan = -0.50f;
+          setVoice (k, voiceTomMid, 112, 10, 0.68f, 2300, 25, 40);  k.v[voiceTomMid].pan = -0.15f;
+          setVoice (k, voiceTomLow, 82, 10, 0.75f, 2000, 25, 40);   k.v[voiceTomLow].pan = 0.45f;
           setVoice (k, voiceHat, 200, 0, 0.06f, 9000, 100, 30);
-          setVoice (k, voiceSnare2, 175, 3, 0.16f, 5200, 75, 50);
+          setVoice (k, voiceSnare2, 205, 2, 0.12f, 6800, 62, 65); k.v[voiceSnare2].pan = -0.10f;
           setVoice (k, voiceRim, 310, 0, 0.06f, 4500, 50, 85);
-          setVoice (k, voiceCymbal, 310, 2, 1.50f, 6500, 50, 45);  k.v[voiceCymbal].pan = 0.15f;
+          setVoice (k, voiceCymbal, 310, 2, 2.60f, 6500, 50, 45);  k.v[voiceCymbal].pan = 0.15f;
           all[4] = k; }
         // 6. Electro Disco - high kick, short snare, hat forward (+3 dB).
         { auto k = defaultKit();
           setVoice (k, voiceKick, 70, 10, 0.22f, 3200, 10, 95);
           setVoice (k, voiceSnare, 210, 2, 0.09f, 8000, 68, 75);
-          setVoice (k, voiceTomHigh, 175, 9, 0.35f, 3000, 20, 50);
-          setVoice (k, voiceTomMid, 132, 9, 0.40f, 2600, 20, 50);
-          setVoice (k, voiceTomLow, 98, 9, 0.45f, 2200, 20, 50);
+          setVoice (k, voiceTomHigh, 175, 9, 0.26f, 3000, 20, 50);
+          setVoice (k, voiceTomMid, 132, 9, 0.30f, 2600, 20, 50);
+          setVoice (k, voiceTomLow, 98, 9, 0.34f, 2200, 20, 50);
           setVoice (k, voiceHat, 200, 0, 0.045f, 9500, 100, 35); k.v[voiceHat].levelDb = 3.0f;
-          setVoice (k, voiceSnare2, 225, 2, 0.08f, 8200, 66, 80);
+          setVoice (k, voiceSnare2, 265, 2, 0.06f, 9200, 52, 90);
           setVoice (k, voiceRim, 350, 0, 0.045f, 5800, 42, 100);
-          setVoice (k, voiceCymbal, 370, 2, 0.90f, 8500, 42, 60);
+          setVoice (k, voiceCymbal, 370, 2, 1.80f, 8500, 42, 60);
           k.master = 85.0f;
           all[5] = k; }
         // 7. Loose & Dark - Noise Tone halved, long kick, bend 10 st.
         { auto k = defaultKit();
           setVoice (k, voiceKick, 48, 10, 0.50f, 1250, 15, 70);
           setVoice (k, voiceSnare, 185, 3, 0.16f, 3250, 72, 55);
-          setVoice (k, voiceTomHigh, 165, 10, 0.60f, 1500, 22, 40);
-          setVoice (k, voiceTomMid, 124, 10, 0.70f, 1300, 22, 40);
-          setVoice (k, voiceTomLow, 92, 10, 0.80f, 1100, 22, 40);
+          setVoice (k, voiceTomHigh, 165, 10, 0.45f, 1500, 22, 40);
+          setVoice (k, voiceTomMid, 124, 10, 0.53f, 1300, 22, 40);
+          setVoice (k, voiceTomLow, 92, 10, 0.60f, 1100, 22, 40);
           setVoice (k, voiceHat, 200, 0, 0.05f, 4500, 100, 25);
-          setVoice (k, voiceSnare2, 180, 3, 0.15f, 3100, 72, 50);
+          setVoice (k, voiceSnare2, 225, 3, 0.11f, 4600, 60, 70);
           setVoice (k, voiceRim, 300, 0, 0.06f, 2600, 48, 80);
-          setVoice (k, voiceCymbal, 290, 2, 1.40f, 3800, 55, 40);
+          setVoice (k, voiceCymbal, 290, 2, 2.30f, 3800, 55, 40);
           all[6] = k; }
         // 8. All Noise - Noise/Tone 90 %+ on toms and snare.
         { auto k = defaultKit();
           setVoice (k, voiceKick, 48, 12, 0.30f, 2500, 60, 40);
           setVoice (k, voiceSnare, 185, 3, 0.14f, 6500, 95, 40);
-          setVoice (k, voiceTomHigh, 165, 8, 0.42f, 3000, 92, 40);
-          setVoice (k, voiceTomMid, 124, 8, 0.48f, 2600, 92, 40);
-          setVoice (k, voiceTomLow, 92, 8, 0.55f, 2200, 90, 40);
-          setVoice (k, voiceSnare2, 190, 3, 0.13f, 6500, 95, 40);
+          setVoice (k, voiceTomHigh, 165, 8, 0.32f, 3000, 92, 40);
+          setVoice (k, voiceTomMid, 124, 8, 0.36f, 2600, 92, 40);
+          setVoice (k, voiceTomLow, 92, 8, 0.41f, 2200, 90, 40);
+          setVoice (k, voiceSnare2, 240, 2, 0.10f, 7800, 88, 60);
           setVoice (k, voiceRim, 320, 0, 0.07f, 6000, 90, 50);
-          setVoice (k, voiceCymbal, 330, 2, 1.20f, 7000, 92, 35);
+          setVoice (k, voiceCymbal, 330, 2, 2.20f, 7000, 92, 35);
           all[7] = k; }
         // 9. Sub Kick - kick 36 Hz / Bend 20 st, toms low in the mix.
         { auto k = defaultKit();
@@ -439,7 +475,7 @@ const std::array<KitPreset, 12>& kitPresets()
           k.v[voiceTomHigh].levelDb = -60.0f;
           k.v[voiceTomMid].levelDb = -60.0f;
           k.v[voiceTomLow].levelDb = -60.0f;
-          k.v[voiceSnare2].levelDb = -60.0f;
+          setVoice (k, voiceSnare2, 240, 2, 0.07f, 8000, 58, 85); k.v[voiceSnare2].levelDb = -60.0f;
           k.v[voiceRim].levelDb = -60.0f;
           k.v[voiceCymbal].levelDb = -60.0f;
           k.master = 85.0f;
@@ -447,9 +483,9 @@ const std::array<KitPreset, 12>& kitPresets()
         // 11. Timpani Toms - tom bend 2 st, long decays, low noise.
         { auto k = defaultKit();
           setVoice (k, voiceKick, 45, 8, 0.35f, 2000, 10, 60);
-          setVoice (k, voiceTomHigh, 196, 2, 0.90f, 1800, 8, 35); k.v[voiceTomHigh].pan = -0.30f;
-          setVoice (k, voiceTomMid, 147, 2, 1.00f, 1600, 8, 35);
-          setVoice (k, voiceTomLow, 110, 2, 1.10f, 1400, 8, 35);  k.v[voiceTomLow].pan = 0.30f;
+          setVoice (k, voiceTomHigh, 196, 2, 0.68f, 1800, 8, 35); k.v[voiceTomHigh].pan = -0.30f;
+          setVoice (k, voiceTomMid, 147, 2, 0.75f, 1600, 8, 35);
+          setVoice (k, voiceTomLow, 110, 2, 0.83f, 1400, 8, 35);  k.v[voiceTomLow].pan = 0.30f;
           k.v[voiceSnare].levelDb = -9.0f;
           k.v[voiceHat].levelDb = -9.0f;
           k.v[voiceSnare2].levelDb = -9.0f;

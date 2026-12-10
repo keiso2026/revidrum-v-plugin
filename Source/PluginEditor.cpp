@@ -46,6 +46,10 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     addAndMakeVisible (presetBox);
     rebuildPresetMenu();
     presetBox.onChange = [this] { handlePresetSelection(); };
+    // v1.2.1: the preset menu is the editor's own PopupMenu (see
+    // PresetComboBox in the header) so that re-selecting the
+    // currently shown preset is reported like any other choice.
+    presetBox.onShowPopup = [this] { showPresetPopup(); };
     for (auto* b : { &abButtonA, &abButtonB })
     {
         b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff3a3a40));
@@ -152,9 +156,25 @@ void ReviDrumVAudioProcessorEditor::selectVoice (int voice)
     editingLabel.setText ("Editing: " + ReviDrumVAudioProcessor::voiceDisplayName (selectedVoice).toUpperCase(),
                           juce::dontSendNotification);
     // Rebind the 8 knobs to the selected voice's parameters.
+    // The old attachment must be destroyed BEFORE the new one is
+    // created (v1.2.1 bugfix): a SliderParameterAttachment's
+    // constructor pushes the NEW parameter's value into the
+    // slider with sendNotificationSync, and while the OLD
+    // attachment is still registered as a slider listener it
+    // receives that notification and writes the new voice's value
+    // into the OLD voice's parameter. With the plain
+    // unique_ptr assignment below (construct-then-destroy), every
+    // voice switch overwrote the previous voice's parameters with
+    // the newly selected voice's values - the user's edits were
+    // lost and parameters changed "on their own" on switching.
+    // Resetting first leaves no listener attached during the new
+    // attachment's initial update, so switching writes nothing.
     for (int i = 0; i < ReviDrumVAudioProcessor::numVoiceParams; ++i)
+    {
+        voiceAttachments[i].reset();
         voiceAttachments[i] = std::make_unique<SliderAttachment> (
             apvts, ReviDrumVAudioProcessor::voiceParamID (selectedVoice, i), voiceKnobs[i].slider);
+    }
     // Hi-Hat: Pitch / Bend exist as parameters but are unused -
     // show the knobs disabled with "-" values (SPEC section 6).
     const bool isHat = selectedVoice == keisoplug::voiceHat;
@@ -236,6 +256,40 @@ void ReviDrumVAudioProcessorEditor::updateNoteMapDisplay (bool force)
                           juce::dontSendNotification);
 }
 namespace { constexpr int userPresetIdBase = 1000; constexpr int saveActionId = 9001; constexpr int deleteActionId = 9002; }
+void ReviDrumVAudioProcessorEditor::showPresetPopup()
+{
+    // The editor's own preset menu (v1.2.1): the same items and
+    // ids rebuildPresetMenu() puts into the ComboBox, with the
+    // currently shown item ticked. Unlike the ComboBox's built-in
+    // menu, a PopupMenu reports every chosen id - including the
+    // currently shown preset - and reports 0 when dismissed, so
+    // re-selecting applies and cancelling changes nothing.
+    juce::PopupMenu menu;
+    const int currentId = presetBox.getSelectedId();
+    for (int i = 0; i < factoryPresetNames.size(); ++i)
+        menu.addItem (i + 1, factoryPresetNames[i], true, currentId == i + 1);
+    if (! userPresetNames.isEmpty())
+    {
+        menu.addSeparator();
+        menu.addSectionHeader ("User Presets");
+        for (int i = 0; i < userPresetNames.size(); ++i)
+            menu.addItem (userPresetIdBase + i, "User: " + userPresetNames[i], true, currentId == userPresetIdBase + i);
+    }
+    menu.addSeparator();
+    menu.addItem (saveActionId, "Save Current as User Preset...");
+    menu.addItem (deleteActionId, "Delete User Preset...");
+    juce::Component::SafePointer<ReviDrumVAudioProcessorEditor> safeThis (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetBox),
+                        [safeThis] (int result)
+                        {
+                            if (result == 0) return;   // dismissed: change nothing
+                            if (auto* self = safeThis.getComponent())
+                            {
+                                self->presetBox.setSelectedId (result, juce::dontSendNotification);
+                                self->applyPresetMenuChoice (result);
+                            }
+                        });
+}
 void ReviDrumVAudioProcessorEditor::rebuildPresetMenu()
 {
     userPresetNames = audioProcessor.getUserPresetNames();
@@ -256,8 +310,28 @@ void ReviDrumVAudioProcessorEditor::refreshPresetSelectionDisplay()
 }
 void ReviDrumVAudioProcessorEditor::handlePresetSelection()
 {
-    const int id = presetBox.getSelectedId();
-    if (id >= 1 && id <= factoryPresetNames.size()) { currentUserPresetName.clear(); if (auto* param = audioProcessor.getValueTreeState().getParameter (ReviDrumVAudioProcessor::presetParameterID)) { param->beginChangeGesture(); param->setValueNotifyingHost (param->convertTo0to1 ((float) (id - 1))); param->endChangeGesture(); } return; }
+    applyPresetMenuChoice (presetBox.getSelectedId());
+}
+void ReviDrumVAudioProcessorEditor::applyPresetMenuChoice (int id)
+{
+    if (id >= 1 && id <= factoryPresetNames.size())
+    {
+        currentUserPresetName.clear();
+        if (auto* param = audioProcessor.getValueTreeState().getParameter (ReviDrumVAudioProcessor::presetParameterID))
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) (id - 1)));
+            param->endChangeGesture();
+            // If this preset was already current, setting the
+            // parameter changed nothing, so the processor's
+            // change poll would never re-apply it: request the
+            // re-apply explicitly (v1.2.1 bugfix). When the value
+            // DID change, the request is harmless - the poll
+            // applies the preset exactly once either way.
+            audioProcessor.requestPresetReapply (id - 1);
+        }
+        return;
+    }
     if (id >= userPresetIdBase && id < userPresetIdBase + userPresetNames.size()) { const auto name = userPresetNames[id - userPresetIdBase]; if (audioProcessor.loadUserPreset (name)) currentUserPresetName = name; refreshPresetSelectionDisplay(); return; }
     if (id == saveActionId) { saveUserPresetFlow(); return; }
     if (id == deleteActionId) { deleteUserPresetFlow(); return; }
