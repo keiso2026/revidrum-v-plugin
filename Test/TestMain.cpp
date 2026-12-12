@@ -2,7 +2,9 @@
 // template's generic checks, adapted to an instrument: there is no
 // audio input, so the template's "bypass == dry input" check becomes
 // "bypass silences the voices", and the snapshot / A/B / user-preset
-// checks use the Master parameter instead of Mix).
+// checks use the Vel Sens parameter instead of Mix - Master was
+// the probe until v1.3.0, when it was excluded from presets and
+// snapshots altogether).
 //
 // Measurement notes (interpretations, also recorded in PROGRESS.md):
 //  - Click energy is measured through a 1.5 kHz one-pole highpass:
@@ -320,7 +322,7 @@ int main()
         check (std::abs (getParam (p, P::voiceParamID (voiceKick, P::idxPitch)) - 48.0f) < 0.01f, "default Kick Pitch == 48 Hz");
         check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxPitch)) - 92.0f) < 0.01f, "default Tom Low Pitch == 92 Hz");
         check (std::abs (getParam (p, P::voiceParamID (voiceSnare, P::idxNoiseMix)) - 72.0f) < 0.01f, "default Snare Noise/Tone == 72 %");
-        check (std::abs (getParam (p, P::masterParameterID) - 80.0f) < 0.01f, "default Master == 80 %");
+        check (std::abs (getParam (p, P::masterParameterID)) < 0.01f, "default Master == 0.0 dB (dB slider, -24..+12 dB; percent knob before the v1.3.0 follow-up)");
         check (std::abs (getParam (p, P::velSensParameterID) - 75.0f) < 0.01f, "default Vel Sens == 75 %");
     }
     {
@@ -342,11 +344,11 @@ int main()
     }
     {
         P p; p.prepareToPlay (SR, 512);
-        setParam (p, P::masterParameterID, 33.0f);
+        setParam (p, P::velSensParameterID, 33.0f);
         auto snap = p.captureParameterSnapshot();
-        setParam (p, P::masterParameterID, 77.0f);
+        setParam (p, P::velSensParameterID, 77.0f);
         p.applyParameterSnapshot (snap);
-        check (std::abs (getParam (p, P::masterParameterID) - 33.0f) < 0.01f, "snapshot round-trip restores values");
+        check (std::abs (getParam (p, P::velSensParameterID) - 33.0f) < 0.01f, "snapshot round-trip restores values");
         // Snapshots include per-voice parameters too.
         setParam (p, P::voiceParamID (voiceKick, P::idxPitch), 60.0f);
         snap = p.captureParameterSnapshot();
@@ -356,24 +358,24 @@ int main()
     }
     {
         P p; p.prepareToPlay (SR, 512);
-        setParam (p, P::masterParameterID, 25.0f);
+        setParam (p, P::velSensParameterID, 25.0f);
         p.copyABSlotAToB();
         check (p.getABSlot (1).initialised, "A/B copy initialises slot B");
-        setParam (p, P::masterParameterID, 60.0f);
+        setParam (p, P::velSensParameterID, 60.0f);
         p.setActiveABSlot (1);
-        check (std::abs (getParam (p, P::masterParameterID) - 25.0f) < 0.01f, "switching to B restores the copied values");
+        check (std::abs (getParam (p, P::velSensParameterID) - 25.0f) < 0.01f, "switching to B restores the copied values");
         p.setActiveABSlot (0);
-        check (std::abs (getParam (p, P::masterParameterID) - 60.0f) < 0.01f, "switching back to A restores A's edits");
+        check (std::abs (getParam (p, P::velSensParameterID) - 60.0f) < 0.01f, "switching back to A restores A's edits");
     }
     {
         P p; p.prepareToPlay (SR, 512);
         const juce::String name = "Template Self Test";
         keisoplug::deleteUserPreset (name);
-        setParam (p, P::masterParameterID, 42.0f);
+        setParam (p, P::velSensParameterID, 42.0f);
         check (p.saveUserPreset (name), "user preset save");
         check (p.userPresetExists (name), "user preset exists after save");
-        setParam (p, P::masterParameterID, 5.0f);
-        check (p.loadUserPreset (name) && std::abs (getParam (p, P::masterParameterID) - 42.0f) < 0.01f, "user preset load restores values");
+        setParam (p, P::velSensParameterID, 5.0f);
+        check (p.loadUserPreset (name) && std::abs (getParam (p, P::velSensParameterID) - 42.0f) < 0.01f, "user preset load restores values");
         check (p.deleteUserPreset (name), "user preset delete");
     }
     {
@@ -698,8 +700,8 @@ int main()
                "v1.1 PC 0 -> preset 001 Prototype 2026 (index 0, Tom Low Bend == 12 st)");
         sendProgramChange (p, 5);
         check (std::abs (getParam (p, P::presetParameterID) - 5.0f) < 0.01f
-               && std::abs (getParam (p, P::voiceParamID (voiceHat, P::idxLevel)) - 3.0f) < 0.05f,
-               "v1.1 PC 5 -> preset 006 Electro Disco (index 5, Hat Level == +3 dB)");
+               && std::abs (getParam (p, P::voiceParamID (voiceHat, P::idxLevel)) - 1.6f) < 0.05f,
+               "v1.1 PC 5 -> preset 006 Electro Disco (index 5, Hat Level == +1.6 dB; +3.0 before the v1.3.0 Master rebalance)");
         sendProgramChange (p, 11);
         check (std::abs (getParam (p, P::presetParameterID) - 11.0f) < 0.01f
                && std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxBend)) - 6.0f) < 0.05f,
@@ -1028,14 +1030,16 @@ int main()
     // ================= v1.2.1 regression checks =================
     {
         // Voice switching must not write any parameter (user bug
-        // report, 2026-12-10): edit Tom Low (the editor's default
-        // voice), switch to Kick, and the Tom Low edits must
-        // survive; a round-robin through every pad must leave the
-        // full parameter snapshot untouched.
+        // report, 2026-12-10): edit Tom Low, switch to Kick, and
+        // the Tom Low edits must survive; a round-robin through
+        // every pad must leave the full parameter snapshot
+        // untouched. (The editor opened on Tom Low until v1.3.0;
+        // it opens on Kick now, so select Tom Low first.)
         P p; p.prepareToPlay (SR, 512);
         std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
         auto sliders = findSliders (*ed);
         check ((int) sliders.size() == P::numVoiceParams + 2, "v1.2.1 setup: editor exposes 8 voice knobs + Master + Vel Sens sliders");
+        clickPad (*ed, "TOM L");
         auto* pitchSlider = sliders[(size_t) P::idxPitch];
         pitchSlider->setValue (60.0, juce::sendNotificationSync);
         check (std::abs (getParam (p, P::voiceParamID (voiceTomLow, P::idxPitch)) - 60.0f) < 0.15f,
@@ -1261,6 +1265,247 @@ int main()
                                                       idx + 1, (double) p1, (double) d1, (double) p2, (double) d2);
             check (distinct, msg.toRawUTF8());
         }
+    }
+
+    // ================= v1.3.0 checks =================
+    {
+        // Master exclusion (user request, 2026-12-12): Master is
+        // a final trim at 0 dB that no preset mechanism
+        // may touch. The kit loudness differences the presets
+        // used to express via Master (80 % / 85 %) now live in
+        // the per-voice Levels (SPEC section 14).
+        P p; p.prepareToPlay (SR, 512);
+        settle (p);
+        setParam (p, P::masterParameterID, -3.7f);
+        const float masterBefore = getParam (p, P::masterParameterID);
+        for (int idx = 0; idx < 12; ++idx)
+        {
+            setParam (p, P::presetParameterID, (float) idx);
+            settle (p);
+            const auto msg = juce::String::formatted ("v1.3.0: factory preset %03d leaves Master bit-identical (%.1f dB)",
+                                                      idx + 1, (double) getParam (p, P::masterParameterID));
+            check (getParam (p, P::masterParameterID) == masterBefore, msg.toRawUTF8());
+        }
+        sendProgramChange (p, 5);
+        check (getParam (p, P::masterParameterID) == masterBefore,
+               "v1.3.0: a program change leaves Master bit-identical");
+        // Snapshots (user presets / A/B) neither capture nor
+        // apply Master.
+        auto snap = p.captureParameterSnapshot();
+        check (snap.values.find (P::masterParameterID) == snap.values.end(),
+               "v1.3.0: captured snapshot contains no Master entry");
+        // A pre-v1.3.0 snapshot that DOES contain Master (old
+        // user preset / A/B slot) must have it ignored on load,
+        // while its other values still apply.
+        keisoplug::ParameterSnapshot legacy;
+        legacy.initialised = true;
+        legacy.values[P::masterParameterID] = 11.0f;   // in-range dB value; must still be ignored
+        legacy.values[P::velSensParameterID] = 66.0f;
+        p.applyParameterSnapshot (legacy);
+        check (getParam (p, P::masterParameterID) == masterBefore
+               && std::abs (getParam (p, P::velSensParameterID) - 66.0f) < 0.01f,
+               "v1.3.0: legacy snapshot's stored Master is ignored, other values apply");
+        // A/B toggle and copy never move Master.
+        setParam (p, P::masterParameterID, -7.5f);
+        p.copyABSlotAToB();
+        setParam (p, P::masterParameterID, 6.0f);
+        p.setActiveABSlot (1);
+        check (getParam (p, P::masterParameterID) == 6.0f,
+               "v1.3.0: switching to B leaves Master untouched");
+        p.setActiveABSlot (0);
+        check (getParam (p, P::masterParameterID) == 6.0f,
+               "v1.3.0: switching back to A leaves Master untouched");
+        // User preset save/load never moves Master.
+        const juce::String name = "Master Exclusion Self Test";
+        keisoplug::deleteUserPreset (name);
+        setParam (p, P::velSensParameterID, 44.0f);
+        check (p.saveUserPreset (name), "v1.3.0 setup: user preset save");
+        setParam (p, P::masterParameterID, -12.0f);
+        setParam (p, P::velSensParameterID, 9.0f);
+        check (p.loadUserPreset (name)
+               && getParam (p, P::masterParameterID) == -12.0f
+               && std::abs (getParam (p, P::velSensParameterID) - 44.0f) < 0.01f,
+               "v1.3.0: user preset load restores the kit but leaves Master untouched");
+        check (p.deleteUserPreset (name), "v1.3.0 setup: user preset delete");
+    }
+    {
+        // Rebalance values + muted voices stay muted (SPEC
+        // section 14): 80 % kits sit at the -1.9 dB default
+        // Level, 85 % kits at -1.4 dB, explicit Levels carry
+        // their offset, -60 dB mutes are un-offset.
+        P p; p.prepareToPlay (SR, 512);
+        settle (p);
+        auto levelOf = [&p] (int v) { return getParam (p, P::voiceParamID (v, P::idxLevel)); };
+        setParam (p, P::presetParameterID, 0.0f);   // 001, was Master 80 %
+        settle (p);
+        check (std::abs (levelOf (voiceKick) + 1.9f) < 0.01f
+               && std::abs (levelOf (voiceCymbal) + 1.9f) < 0.01f,
+               "v1.3.0: preset 001 voice Levels == -1.9 dB (old Master 80 % baked in)");
+        setParam (p, P::presetParameterID, 3.0f);   // 004, was Master 85 %
+        settle (p);
+        check (std::abs (levelOf (voiceKick) + 1.4f) < 0.01f
+               && std::abs (levelOf (voiceSnare) + 1.4f) < 0.01f,
+               "v1.3.0: preset 004 voice Levels == -1.4 dB (old Master 85 % baked in)");
+        setParam (p, P::presetParameterID, 9.0f);   // 010, was 85 %, muted voices
+        settle (p);
+        check (std::abs (levelOf (voiceKick) + 1.4f) < 0.01f
+               && levelOf (voiceTomLow) == -60.0f
+               && levelOf (voiceSnare2) == -60.0f
+               && levelOf (voiceRim) == -60.0f
+               && levelOf (voiceCymbal) == -60.0f,
+               "v1.3.0: preset 010 sounding voices at -1.4 dB, muted voices stay at -60 dB");
+        setParam (p, P::presetParameterID, 10.0f);  // 011, was 80 %, explicit -9 dB
+        settle (p);
+        check (std::abs (levelOf (voiceKick) + 1.9f) < 0.01f
+               && std::abs (levelOf (voiceSnare) + 10.9f) < 0.01f,
+               "v1.3.0: preset 011 explicit Levels carry the offset (-9.0 -> -10.9 dB)");
+    }
+    {
+        // Loudness equivalence, rendered: the same hits through
+        // (new preset Levels + Master 0 dB) vs a reconstruction
+        // of the pre-v1.3.0 state (old Levels + old Master) must
+        // match within 0.1 dB RMS. The only intended difference
+        // is the 0.1 dB-grid rounding of the offset (+0.04 dB
+        // for 80 % kits, +0.01 dB for 85 % kits). Fresh
+        // processors render deterministically, so the noise is
+        // identical in both renders.
+        // The old percent Master is reconstructed as its dB
+        // equivalent on the new 0.1 dB grid (80 % = -1.94 dB ->
+        // -1.9 dB, 85 % = -1.41 dB -> -1.4 dB), matching the
+        // rounded Level offsets.
+        struct Case { int preset; float oldMasterDb; float usedOffsetDb; const char* name; };
+        const Case cases[] = {
+            { 0, -1.9f, -1.9f, "001 Prototype 2026 (was Master 80 %)" },
+            { 5, -1.4f, -1.4f, "006 Electro Disco (was Master 85 %)" },
+            { 9, -1.4f, -1.4f, "010 Minimal Electro (was Master 85 %, muted voices)" },
+            { 10, -1.9f, -1.9f, "011 Timpani Toms (was Master 80 %, explicit Levels)" },
+        };
+        const std::vector<std::pair<int, float>> hits { { 36, 1.0f }, { 38, 1.0f }, { 42, 1.0f },
+                                                        { 41, 1.0f }, { 49, 1.0f } };
+        for (const auto& c : cases)
+        {
+            double energyNew = 0.0, energyOld = 0.0;
+            {
+                P p; p.prepareToPlay (SR, 512);
+                setParam (p, P::masterParameterID, 0.0f);
+                settle (p);
+                setParam (p, P::presetParameterID, (float) c.preset);
+                settle (p);
+                energyNew = energyOf (renderProcessor (p, 1.0, hits).l);
+            }
+            {
+                P p; p.prepareToPlay (SR, 512);
+                settle (p);
+                setParam (p, P::presetParameterID, (float) c.preset);
+                settle (p);
+                // Reconstruct the pre-v1.3.0 Levels and Master.
+                for (int v = 0; v < numDrumVoices; ++v)
+                {
+                    const float lvl = getParam (p, P::voiceParamID (v, P::idxLevel));
+                    if (lvl > -59.5f)
+                        setParam (p, P::voiceParamID (v, P::idxLevel), lvl - c.usedOffsetDb);
+                }
+                setParam (p, P::masterParameterID, c.oldMasterDb);
+                settle (p, 0.5);   // let the Master smoothing arrive
+                energyOld = energyOf (renderProcessor (p, 1.0, hits).l);
+            }
+            const double diffDb = 10.0 * std::log10 (energyNew / std::max (energyOld, 1.0e-20));
+            std::printf ("  [info] Equivalence %s: new-vs-old RMS diff = %+.3f dB\n", c.name, diffDb);
+            const auto msg = juce::String::formatted ("v1.3.0: %s sounds the same at Master 0 dB (RMS diff %+.3f dB)",
+                                                      c.name, diffDb);
+            check (std::abs (diffDb) < 0.1, msg.toRawUTF8());
+        }
+    }
+    {
+        // Master dB slider gain (v1.3.0 follow-up): 0 dB is
+        // unity (the equivalence checks above render at 0 dB),
+        // +6 dB doubles the amplitude, and the -24 dB floor is
+        // a finite, non-silent 0.063x. A quiet kick keeps the
+        // safety soft clipper (linear to 0.8) out of the way.
+        auto renderAtMaster = [] (float masterDb)
+        {
+            P p; p.prepareToPlay (SR, 512);
+            setParam (p, P::masterParameterID, masterDb);
+            settle (p, 0.5);   // let the Master smoothing arrive
+            return renderProcessor (p, 0.5, { { 36, 0.25f } });
+        };
+        const auto at0 = renderAtMaster (0.0f);
+        const auto atPlus6 = renderAtMaster (6.0f);
+        const auto atMin = renderAtMaster (-24.0f);
+        const double e0 = energyOf (at0.l);
+        const double ratioPlus6 = std::sqrt (energyOf (atPlus6.l) / std::max (e0, 1.0e-20));
+        const double ratioMin = std::sqrt (energyOf (atMin.l) / std::max (e0, 1.0e-20));
+        std::printf ("  [info] Master gain: +6 dB amplitude ratio %.3f (expect ~1.995), -24 dB ratio %.4f (expect ~0.0631)\n",
+                     ratioPlus6, ratioMin);
+        check (at0.finite && at0.peak > 0.01 && at0.peak < 0.8,
+               "v1.3.0: Master 0 dB render is finite, audible and below the soft clipper");
+        check (std::abs (ratioPlus6 - 1.9953) < 0.02,
+               "v1.3.0: Master +6 dB doubles the amplitude");
+        check (atMin.finite && std::abs (ratioMin - 0.0631) < 0.002 && atMin.peak > 0.0,
+               "v1.3.0: Master -24 dB floor is finite, non-silent and ~0.063x");
+        // Editor shape: Master is a horizontal slider showing
+        // dB, Vel Sens stays rotary.
+        P p; p.prepareToPlay (SR, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto sliders = findSliders (*ed);
+        // Order: 8 voice knobs, then Master, then Vel Sens.
+        auto* masterUi = sliders.size() > (size_t) P::numVoiceParams ? sliders[(size_t) P::numVoiceParams] : nullptr;
+        auto* velUi = sliders.size() > (size_t) P::numVoiceParams + 1 ? sliders[(size_t) P::numVoiceParams + 1] : nullptr;
+        check (masterUi != nullptr && masterUi->getSliderStyle() == juce::Slider::LinearHorizontal
+               && std::abs (masterUi->getValue()) < 0.01
+               && masterUi->getTextFromValue (masterUi->getValue()).contains ("dB"),
+               "v1.3.0: Master is a horizontal slider at 0.0 dB with a dB readout");
+        check (velUi != nullptr && velUi->getSliderStyle() == juce::Slider::RotaryHorizontalVerticalDrag,
+               "v1.3.0: Vel Sens remains a rotary knob");
+    }
+    {
+        // Initial selection (pending item from 2026-12-10,
+        // included in v1.3.0): the editor opens with KICK
+        // selected, not TOM LOW.
+        P p; p.prepareToPlay (SR, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        juce::String editingText;
+        for (auto* child : ed->getChildren())
+            if (auto* l = dynamic_cast<juce::Label*> (child))
+                if (l->getText().startsWith ("Editing:"))
+                    editingText = l->getText();
+        auto* kickPad = findPadButton (*ed, "KICK");
+        check (editingText == "Editing: KICK" && kickPad != nullptr && kickPad->getToggleState(),
+               "v1.3.0: editor opens with KICK selected");
+    }
+    {
+        // Bottom-strip layout rework (v1.3.0, user request
+        // 2026-12-12): the note-map explanatory text is gone,
+        // the Master slider is wide, Vel Sens is a full-size
+        // knob cell, and the GM/UJAM toggle still switches the
+        // map through the real button path.
+        P p; p.prepareToPlay (SR, 512);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        bool hasSummaryText = false;
+        for (auto* child : ed->getChildren())
+            if (auto* l = dynamic_cast<juce::Label*> (child))
+                if (l->getText().contains ("Program Change") || l->getText().contains ("KICK 35"))
+                    hasSummaryText = true;
+        check (! hasSummaryText,
+               "v1.3.0 layout: no note-map explanatory text in the GUI");
+        auto sliders = findSliders (*ed);
+        auto* masterUi = sliders.size() > (size_t) P::numVoiceParams ? sliders[(size_t) P::numVoiceParams] : nullptr;
+        auto* velUi = sliders.size() > (size_t) P::numVoiceParams + 1 ? sliders[(size_t) P::numVoiceParams + 1] : nullptr;
+        check (masterUi != nullptr && masterUi->getWidth() >= 400
+               && velUi != nullptr && velUi->getWidth() == 106 && velUi->getHeight() == 100,
+               "v1.3.0 layout: Master slider wide (>=400 px), Vel Sens full-size 106x100 cell");
+        auto* gmButton = findPadButton (*ed, "GM");
+        auto* ujamButton = findPadButton (*ed, "UJAM");
+        bool toggleOk = gmButton != nullptr && ujamButton != nullptr
+                        && std::abs (getParam (p, P::noteMapParameterID) - 0.0f) < 0.01f;
+        if (toggleOk)
+        {
+            ujamButton->setToggleState (true, juce::sendNotification);
+            toggleOk = std::abs (getParam (p, P::noteMapParameterID) - 1.0f) < 0.01f;
+            gmButton->setToggleState (true, juce::sendNotification);
+            toggleOk = toggleOk && std::abs (getParam (p, P::noteMapParameterID) - 0.0f) < 0.01f;
+        }
+        check (toggleOk, "v1.3.0 layout: GM/UJAM toggle still switches the note map");
     }
 
     std::printf ("%d checks, %d failures\n", checks, failures);
