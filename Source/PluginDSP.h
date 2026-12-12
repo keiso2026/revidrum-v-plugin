@@ -89,19 +89,26 @@ struct VoiceParams
 // SPEC section 4 defaults (== factory preset 1 "Prototype 2026" and
 // the offline prototype's values). The hat's Pitch/Bend exist as
 // parameters but are unused by the engine (SPEC section 4).
+// v1.3.0 (user request): Master is no longer part of any preset
+// and is a dB slider defaulting to 0 dB as a pure final trim. The old
+// default Master of 80 % (-1.94 dB) is therefore baked into
+// every voice's default Level below (0.0 -> -1.9 dB, rounded to
+// the Level parameter's 0.1 dB grid), so the default kit sounds
+// the same at Master 0 dB as it did at Master 80 %. See SPEC
+// section 14 for the full rebalance table.
 inline const VoiceParams& defaultVoiceParams (int voice)
 {
     static const VoiceParams table[numDrumVoices] = {
-        {  48.0f, 16.0f, 0.30f, 2500.0f, 0.15f, 0.90f, 0.0f,  0.00f },  // Kick
-        { 185.0f,  3.0f, 0.11f, 6500.0f, 0.72f, 0.70f, 0.0f,  0.00f },  // Snare
-        { 165.0f, 12.0f, 0.35f, 3000.0f, 0.22f, 0.50f, 0.0f, -0.25f },  // Tom High (Decay 0.42 -> 0.35 in v1.2.1)
-        { 124.0f, 12.0f, 0.40f, 2600.0f, 0.22f, 0.50f, 0.0f,  0.00f },  // Tom Mid  (Decay 0.48 -> 0.40 in v1.2.1)
-        {  92.0f, 12.0f, 0.45f, 2200.0f, 0.22f, 0.50f, 0.0f,  0.25f },  // Tom Low  (Decay 0.55 -> 0.45 in v1.2.1)
-        { 200.0f,  0.0f, 0.05f, 9000.0f, 1.00f, 0.30f, 0.0f,  0.00f },  // Hi-Hat
+        {  48.0f, 16.0f, 0.30f, 2500.0f, 0.15f, 0.90f, -1.9f,  0.00f },  // Kick
+        { 185.0f,  3.0f, 0.11f, 6500.0f, 0.72f, 0.70f, -1.9f,  0.00f },  // Snare
+        { 165.0f, 12.0f, 0.35f, 3000.0f, 0.22f, 0.50f, -1.9f, -0.25f },  // Tom High (Decay 0.42 -> 0.35 in v1.2.1)
+        { 124.0f, 12.0f, 0.40f, 2600.0f, 0.22f, 0.50f, -1.9f,  0.00f },  // Tom Mid  (Decay 0.48 -> 0.40 in v1.2.1)
+        {  92.0f, 12.0f, 0.45f, 2200.0f, 0.22f, 0.50f, -1.9f,  0.25f },  // Tom Low  (Decay 0.55 -> 0.45 in v1.2.1)
+        { 200.0f,  0.0f, 0.05f, 9000.0f, 1.00f, 0.30f, -1.9f,  0.00f },  // Hi-Hat
         // v1.2.0 voices:
-        { 235.0f,  2.0f, 0.075f, 7800.0f, 0.58f, 0.85f, 0.0f,  0.00f },  // Snare 2 (v1.2.1: clearly distinct from Snare - higher crack, tighter, brighter, drier; was 210/3/0.09/6500/72/70 in v1.2.0, a near-copy of Snare)
-        { 320.0f,  0.0f, 0.05f, 5000.0f, 0.45f, 1.00f, 0.0f,  0.00f },  // Rimshot (short, click-heavy)
-        { 330.0f,  2.0f, 2.20f, 7000.0f, 0.50f, 0.60f, 0.0f,  0.00f },  // Cymbal (partial-cluster base 330 Hz; Decay 1.20 -> 2.20 in v1.2.1 - crashes ring for seconds)
+        { 235.0f,  2.0f, 0.075f, 7800.0f, 0.58f, 0.85f, -1.9f,  0.00f },  // Snare 2 (v1.2.1: clearly distinct from Snare - higher crack, tighter, brighter, drier; was 210/3/0.09/6500/72/70 in v1.2.0, a near-copy of Snare)
+        { 320.0f,  0.0f, 0.05f, 5000.0f, 0.45f, 1.00f, -1.9f,  0.00f },  // Rimshot (short, click-heavy)
+        { 330.0f,  2.0f, 2.20f, 7000.0f, 0.50f, 0.60f, -1.9f,  0.00f },  // Cymbal (partial-cluster base 330 Hz; Decay 1.20 -> 2.20 in v1.2.1 - crashes ring for seconds)
     };
     return table[juce::jlimit (0, numDrumVoices - 1, voice)];
 }
@@ -286,7 +293,13 @@ public:
         masterCurrent = masterTarget;
     }
 
-    void setMaster (float percent01) { masterTarget = juce::jlimit (0.0f, 1.0f, percent01); }
+    // Master is a dB trim (v1.3.0 follow-up, mirroring
+    // ReviChip 77): -24..+12 dB, default 0 dB. The smoothed
+    // value below remains the linear gain.
+    void setMasterDb (float masterDb)
+    {
+        masterTarget = (float) std::pow (10.0, (double) juce::jlimit (-24.0f, 12.0f, masterDb) / 20.0);
+    }
     void setVelSens (float sens01)   { velSens = juce::jlimit (0.0f, 1.0f, sens01); }
 
     // Test hooks (v1.2.0): let the DSP tests render with the
@@ -828,7 +841,7 @@ private:
     Voice voices[numDrumVoices];
     std::unique_ptr<std::atomic<float>[]> activity;
     double sampleRate = 44100.0;
-    float masterTarget = 0.8f, masterCurrent = 0.8f;
+    float masterTarget = 1.0f, masterCurrent = 1.0f;   // linear gain; Master defaults to 0 dB
     float velSens = 0.75f;
     int panicFadeLeft = 0;
 };

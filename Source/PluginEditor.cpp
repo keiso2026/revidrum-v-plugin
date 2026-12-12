@@ -16,13 +16,24 @@
 //   Hex row (v1.2.0, nine voices): 9 buttons x 88 + 8 gaps x 7
 //   = 792 + 56 = 848 exactly.
 //   Voice knob row: 8 cells x 106 = 848 exactly.
-//   Master row: Master cell 106 + Vel Sens cell 106 + gap 16
-//   + PANIC 64 (v1.2.0: smaller and quieter, pending request) +
-//   gap 16 + note-map block 540 = 848 exactly.
-//   Note-map block (inside the 540 x 118 area): title / toggle
-//   row 22 at the top (title 92 + GM 44 + gap 4 + UJAM 58 = 198
-//   <= 540), gap 6, then four faint text lines of 17 px with
-//   2 px gaps (22 + 6 + 17 x 4 + 2 x 3 = 102 <= 118).
+//   Bottom strip (v1.3.0 layout rework, user request
+//   2026-12-12: the note-map explanatory text was removed and
+//   the strip redistributed - the v1.3.0 Master slider had
+//   squeezed Vel Sens into a 46 px knob in a cramped 212 px
+//   block): Master block 444 + gap 28 + Vel Sens cell 106
+//   + gap 36 + note-map block 134 + gap 36 + PANIC 64
+//   = 848 exactly.
+//   Master block (444 x 118): label 18 + gap 6 + slider 34
+//   = 58, vertically centred (30 px top offset); the slider
+//   carries an 80 px dB textbox on the right (ReviChip-style),
+//   leaving a ~350 px track.
+//   Vel Sens cell (106 x 118): label 18 + slider 100, exactly
+//   the voice-knob cell above it, so the knob is full size.
+//   Note-map block (134 x 118): "NOTE MAP" label 18 + gap 8
+//   + toggle row 30 = 56, vertically centred (31 px offset);
+//   GM 56 + gap 6 + UJAM 72 = 134.
+//   PANIC (64 x 26, small and quiet since v1.2.0): far right,
+//   vertically centred (46 px offset).
 //   Hex buttons are 88 x 84: name (12 pt bold, up to two lines)
 //   + note number (9.5 pt) stack to ~45 px centred, inside the
 //   hexagon's middle band (checked on the v1.2.0 capture).
@@ -100,7 +111,23 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
         { "Pitch", "Bend", "Decay", "Noise Tone", "Noise/Tone", "Click", "Level", "Pan" };
     for (int i = 0; i < ReviDrumVAudioProcessor::numVoiceParams; ++i)
         setupRotarySlider (voiceKnobs[i].slider, voiceKnobs[i].label, knobNames[i], 96, 20, false);
-    setupRotarySlider (masterSlider.slider, masterSlider.label, "Master", 96, 20, false);
+    // Master (v1.3.0 follow-up): a horizontal dB slider like
+    // ReviChip 77's - LinearHorizontal, value textbox on the
+    // right, blue track. The parameter is -24..+12 dB,
+    // default 0 dB (see PluginProcessor.cpp).
+    masterSlider.slider.setSliderStyle (juce::Slider::LinearHorizontal);
+    masterSlider.slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 80, 20);
+    masterSlider.slider.setColour (juce::Slider::trackColourId, juce::Colour (0xff4da3ff));
+    masterSlider.slider.setColour (juce::Slider::thumbColourId, juce::Colours::whitesmoke);
+    masterSlider.slider.setColour (juce::Slider::textBoxTextColourId, juce::Colours::lightgrey);
+    addAndMakeVisible (masterSlider.slider);
+    masterSlider.label.setText ("Master", juce::dontSendNotification);
+    masterSlider.label.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    masterSlider.label.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (masterSlider.label);
+    // Vel Sens: same rotary cell as the voice knobs (label on
+    // top, 96 px textbox below) since the v1.3.0 layout rework
+    // gave it a full-size 106 px cell again.
     setupRotarySlider (velSensSlider.slider, velSensSlider.label, "Vel Sens", 96, 20, false);
     masterAttachment = std::make_unique<SliderAttachment> (apvts, ReviDrumVAudioProcessor::masterParameterID, masterSlider.slider);
     velSensAttachment = std::make_unique<SliderAttachment> (apvts, ReviDrumVAudioProcessor::velSensParameterID, velSensSlider.slider);
@@ -111,10 +138,13 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     panicButton.setColour (juce::TextButton::textColourOffId, juce::Colour (0xffc9b8b8));
     panicButton.onClick = [this] { audioProcessor.requestPanic(); };
     addAndMakeVisible (panicButton);
-    // === Note-map block (v1.1.0): toggle + faint summary ===
+    // === Note-map toggle (v1.1.0): label + GM/UJAM buttons.
+    // The faint summary text is gone (v1.3.0 layout rework);
+    // note numbers are on the hex pads. ===
     noteMapTitleLabel.setText ("NOTE MAP", juce::dontSendNotification);
     noteMapTitleLabel.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     noteMapTitleLabel.setColour (juce::Label::textColourId, juce::Colour (0xffa8a8b0));
+    noteMapTitleLabel.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (noteMapTitleLabel);
     for (auto* b : { &noteMapGMButton, &noteMapUJAMButton })
     {
@@ -128,13 +158,6 @@ ReviDrumVAudioProcessorEditor::ReviDrumVAudioProcessorEditor (ReviDrumVAudioProc
     }
     noteMapGMButton.onClick = [this] { setNoteMap (ReviDrumVAudioProcessor::noteMapGM); };
     noteMapUJAMButton.onClick = [this] { setNoteMap (ReviDrumVAudioProcessor::noteMapUJAM); };
-    for (auto* l : { &noteMapLine1, &noteMapLine2, &noteMapLine3, &noteMapLine4 })
-    {
-        l->setFont (juce::FontOptions (12.5f));
-        l->setColour (juce::Label::textColourId, juce::Colour (0xff8e8e96));
-        addAndMakeVisible (*l);
-    }
-    noteMapLine4.setText ("MIDI Program Change 0-11 selects presets 001-012", juce::dontSendNotification);
     updateNoteMapDisplay (true);
     selectVoice (selectedVoice);
     versionLabel.setText ("v" + juce::String (ProjectInfo::versionString), juce::dontSendNotification);
@@ -227,33 +250,14 @@ void ReviDrumVAudioProcessorEditor::updateNoteMapDisplay (bool force)
     lastNoteMapDisplayed = map;
     noteMapGMButton.setToggleState (map == ReviDrumVAudioProcessor::noteMapGM, juce::dontSendNotification);
     noteMapUJAMButton.setToggleState (map == ReviDrumVAudioProcessor::noteMapUJAM, juce::dontSendNotification);
-    // Hex buttons: primary note number under the voice name.
-    // Summary block: every voice with all of its note numbers,
-    // three lines in pad order (v1.2.0: nine voices - SNARE and
-    // SNARE 2 are separate entries now, the hat lists 42/44/46).
-    static const char* shortNames[keisoplug::numDrumVoices] = { "KICK", "SNARE", "TOM H", "TOM M", "TOM L", "HAT",
-                                                                "SNARE 2", "RIM", "CYMBAL" };
-    auto entry = [map] (int voice)
-    {
-        juce::String s = shortNames[voice];
-        s += " ";
-        bool first = true;
-        for (int n : ReviDrumVAudioProcessor::notesForVoice (voice, map))
-        { if (! first) s += "/"; s += juce::String (n); first = false; }
-        return s;
-    };
+    // Hex buttons: primary note number under the voice name
+    // (the only note display since the v1.3.0 layout rework
+    // removed the summary text block).
     for (int v = 0; v < keisoplug::numDrumVoices; ++v)
     {
         const auto notes = ReviDrumVAudioProcessor::notesForVoice (v, map);
         voiceButtons[v].setNoteText (notes.isEmpty() ? juce::String() : "NOTE " + juce::String (notes.getFirst()));
     }
-    using namespace keisoplug;
-    noteMapLine1.setText (entry (voiceKick) + "      " + entry (voiceSnare) + "      " + entry (voiceSnare2),
-                          juce::dontSendNotification);
-    noteMapLine2.setText (entry (voiceRim) + "      " + entry (voiceTomHigh) + "      " + entry (voiceTomMid),
-                          juce::dontSendNotification);
-    noteMapLine3.setText (entry (voiceTomLow) + "      " + entry (voiceHat) + "      " + entry (voiceCymbal),
-                          juce::dontSendNotification);
 }
 namespace { constexpr int userPresetIdBase = 1000; constexpr int saveActionId = 9001; constexpr int deleteActionId = 9002; }
 void ReviDrumVAudioProcessorEditor::openPresetMenu()
@@ -443,31 +447,34 @@ void ReviDrumVAudioProcessorEditor::resized()
     auto masterRow = area.removeFromTop (118);
     masterPanel = masterRow.expanded (4, 2);
     {
-        auto col = masterRow.removeFromLeft (106);
-        masterSlider.label.setBounds (col.removeFromTop (18));
-        masterSlider.slider.setBounds (col.removeFromTop (100));
-        col = masterRow.removeFromLeft (106);
-        velSensSlider.label.setBounds (col.removeFromTop (18));
-        velSensSlider.slider.setBounds (col.removeFromTop (100));
+        // Bottom strip (v1.3.0 layout rework; budget comment at
+        // the top): Master slider block | Vel Sens knob cell |
+        // NOTE MAP label + GM/UJAM toggle | PANIC at the far
+        // right. Master / note-map / PANIC are vertically
+        // centred in the 118 px strip; Vel Sens fills it like a
+        // voice-knob cell.
+        auto masterBlock = masterRow.removeFromLeft (444);
+        masterBlock.removeFromTop (30);
+        masterSlider.label.setBounds (masterBlock.removeFromTop (18));
+        masterBlock.removeFromTop (6);
+        masterSlider.slider.setBounds (masterBlock.removeFromTop (34));
+        masterRow.removeFromLeft (28);
+        auto velCell = masterRow.removeFromLeft (106);
+        velSensSlider.label.setBounds (velCell.removeFromTop (18));
+        velSensSlider.slider.setBounds (velCell.removeFromTop (100));
+        masterRow.removeFromLeft (36);
+        auto mapBlock = masterRow.removeFromLeft (134);
+        mapBlock.removeFromTop (31);
+        noteMapTitleLabel.setBounds (mapBlock.removeFromTop (18));
+        mapBlock.removeFromTop (8);
+        auto toggleRow = mapBlock.removeFromTop (30);
+        noteMapGMButton.setBounds (toggleRow.removeFromLeft (56));
+        toggleRow.removeFromLeft (6);
+        noteMapUJAMButton.setBounds (toggleRow.removeFromLeft (72));
+        masterRow.removeFromLeft (36);
+        // PANIC (v1.2.0): 64 x 26, small and quiet, far right,
+        // vertically centred in the strip.
+        panicButton.setBounds (masterRow.removeFromLeft (64).withHeight (26).withY (masterRow.getY() + 46));
     }
-    masterRow.removeFromLeft (16);
-    // PANIC (v1.2.0): 64 x 26, vertically centred in the row.
-    panicButton.setBounds (masterRow.removeFromLeft (64).withHeight (26).withY (masterRow.getY() + 46));
-    // Note-map block: the remaining 540 x 118 of the master row.
-    masterRow.removeFromLeft (16);
-    auto mapArea = masterRow;
-    auto mapTop = mapArea.removeFromTop (22);
-    noteMapTitleLabel.setBounds (mapTop.removeFromLeft (92));
-    noteMapGMButton.setBounds (mapTop.removeFromLeft (44));
-    mapTop.removeFromLeft (4);
-    noteMapUJAMButton.setBounds (mapTop.removeFromLeft (58));
-    mapArea.removeFromTop (6);
-    noteMapLine1.setBounds (mapArea.removeFromTop (17));
-    mapArea.removeFromTop (2);
-    noteMapLine2.setBounds (mapArea.removeFromTop (17));
-    mapArea.removeFromTop (2);
-    noteMapLine3.setBounds (mapArea.removeFromTop (17));
-    mapArea.removeFromTop (2);
-    noteMapLine4.setBounds (mapArea.removeFromTop (17));
     versionLabel.setBounds (getWidth() - 8 - 70, getHeight() - 16, 70, 14);
 }

@@ -220,8 +220,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout ReviDrumVAudioProcessor::cre
         addParam (idxPan, "Pan", juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), def.pan, panAttributes());
     }
 
+    // Master (v1.3.0, user request): a pure final trim. It is
+    // excluded from factory presets, user presets and A/B
+    // snapshots (see captureParameterSnapshot). A follow-up in
+    // the same v1.3.0 round changed it from a 0..100 % knob to
+    // a ReviChip-style dB slider: -24..+12 dB in 0.1 dB steps,
+    // default 0 dB, adjustable both ways. The kit loudness
+    // differences the presets used to express via Master
+    // (80 % / 85 %) now live in the per-voice Levels - see SPEC
+    // section 14. DAW project state still stores/restores
+    // Master normally (but see the unit-change compatibility
+    // note in SPEC section 14: an old project's stored
+    // normalised value maps onto this dB range).
     layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { masterParameterID, 1 }, "Master",
-        juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), 80.0f, pctAttributes()));
+        juce::NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f,
+        juce::AudioParameterFloatAttributes().withLabel ("dB")
+            .withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1) + " dB"; })));
     layout.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { velSensParameterID, 1 }, "Vel Sens",
         juce::NormalisableRange<float> (0.0f, 100.0f, 0.5f), 75.0f, pctAttributes()));
 
@@ -253,24 +267,29 @@ void ReviDrumVAudioProcessor::setParameterValue (const juce::String& id, float v
     if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (v));
 }
 
-// Snapshots cover EVERY parameter except the preset selector and
-// the Note Map, so the per-voice parameters are included
-// automatically. The Note Map is a global setting (v1.1.0): factory
-// presets, user presets and A/B switching must never change it, so
-// it is excluded here at capture time AND skipped again at apply
-// time (in case a snapshot from elsewhere ever contained it).
+// Snapshots cover EVERY parameter except the preset selector,
+// the Note Map and (v1.3.0) Master, so the per-voice parameters
+// are included automatically. The Note Map is a global setting
+// (v1.1.0) and Master is a final trim the user sets by hand
+// (v1.3.0, user request): factory presets, user presets and
+// A/B switching must never change either, so both are excluded
+// here at capture time AND skipped again at apply time (the
+// apply-side skip also makes pre-v1.3.0 user presets / A/B
+// slots that still contain a stored Master value harmless -
+// it is simply ignored on load). DAW project state is separate
+// and still stores/restores Master normally.
 keisoplug::ParameterSnapshot ReviDrumVAudioProcessor::captureParameterSnapshot()
 {
     keisoplug::ParameterSnapshot s; s.initialised = true;
     for (auto* p : getParameters()) if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
-    { if (rp->paramID == presetParameterID || rp->paramID == noteMapParameterID) continue; s.values[rp->paramID] = rp->convertFrom0to1 (rp->getValue()); }
+    { if (rp->paramID == presetParameterID || rp->paramID == noteMapParameterID || rp->paramID == masterParameterID) continue; s.values[rp->paramID] = rp->convertFrom0to1 (rp->getValue()); }
     return s;
 }
 void ReviDrumVAudioProcessor::applyParameterSnapshot (const keisoplug::ParameterSnapshot& s)
 {
     if (! s.initialised) return;
     for (auto* p : getParameters()) if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
-    { if (rp->paramID == noteMapParameterID) continue; auto it = s.values.find (rp->paramID); if (it != s.values.end()) rp->setValueNotifyingHost (rp->convertTo0to1 (it->second)); }
+    { if (rp->paramID == noteMapParameterID || rp->paramID == masterParameterID) continue; auto it = s.values.find (rp->paramID); if (it != s.values.end()) rp->setValueNotifyingHost (rp->convertTo0to1 (it->second)); }
 }
 void ReviDrumVAudioProcessor::setActiveABSlot (int slot) { slot = juce::jlimit (0, 1, slot); if (slot == activeABSlot) return; auto cur = captureParameterSnapshot(); (activeABSlot == 0 ? abSlotA : abSlotB) = cur; activeABSlot = slot; auto& inc = (slot == 0 ? abSlotA : abSlotB); if (! inc.initialised) inc = cur; else applyParameterSnapshot (inc); }
 void ReviDrumVAudioProcessor::copyABSlotAToB() { if (activeABSlot == 0 || ! abSlotA.initialised) abSlotA = captureParameterSnapshot(); abSlotB = abSlotA; }
@@ -321,8 +340,22 @@ void ReviDrumVAudioProcessor::handleAsyncUpdate()
 
 // =====================================================================
 // Factory presets (SPEC section 5). A preset sets ALL voices plus
-// Master / Vel Sens (a whole kit). Built by starting from the SPEC
-// section 4 defaults and overriding the fields each kit changes.
+// Vel Sens (a whole kit) - but NOT Master (v1.3.0, user request:
+// Master is a final trim that preset changes never touch). Built
+// by starting from the SPEC section 4 defaults and overriding the
+// fields each kit changes.
+// v1.3.0 rebalance: presets used to carry Master 80 % (eight
+// kits) or 85 % (004 / 006 / 009 / 010). That gain now lives in
+// the per-voice Levels: the section 4 default Level is -1.9 dB
+// (20*log10(0.80) = -1.94 dB, on the 0.1 dB grid), which covers
+// the 80 % kits as-is. The four 85 % kits (20*log10(0.85) =
+// -1.41 dB, i.e. -1.4 dB) call offsetKitLevels(k, +0.5f) right
+// after defaultKit() to lift every voice from -1.9 to -1.4 dB;
+// any explicit Level assignments after that call are final
+// values. Voices muted at -60 dB stay muted (the offset helper
+// skips them, and the explicit -60 assignments come after it).
+// At Master 0 dB every kit therefore sounds as it did before
+// (within the 0.04 dB rounding). Full table: SPEC section 14.
 // v1.2.1 (user request): every preset's TOM decays were scaled
 // to ~75 % of their v1.2.0 values (the factory decays felt too
 // long); presets 001 / 009 / 010 / 012 take their tom decays
@@ -347,13 +380,24 @@ namespace
 struct KitPreset
 {
     keisoplug::VoiceParams v[keisoplug::numDrumVoices];
-    float master = 80.0f, velSens = 75.0f;
+    float velSens = 75.0f;   // no Master field since v1.3.0 (see above)
 };
 KitPreset defaultKit()
 {
     KitPreset k;
     for (int i = 0; i < keisoplug::numDrumVoices; ++i) k.v[i] = keisoplug::defaultVoiceParams (i);
     return k;
+}
+// v1.3.0: shift every non-muted voice's Level by the same dB
+// amount (used by the four ex-Master-85 % kits, +0.5 dB on top
+// of the -1.9 dB default Level). Muted voices (-60 dB floor)
+// are never offset, and the result is clamped to the Level
+// parameter range (-60..+6 dB).
+void offsetKitLevels (KitPreset& k, float offsetDb)
+{
+    for (auto& p : k.v)
+        if (p.levelDb > -59.5f)
+            p.levelDb = juce::jlimit (-60.0f, 6.0f, p.levelDb + offsetDb);
 }
 void setVoice (KitPreset& k, int voice, float pitch, float bend, float decay,
                float noiseTone, float noiseMixPct, float clickPct)
@@ -395,7 +439,8 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceCymbal, 300, 3, 2.40f, 6000, 55, 50);
           all[2] = k; }
         // 4. Tight Studio - short decays, low click, bend 5 st.
-        { auto k = defaultKit();
+        // (v1.3.0: was Master 85 % -> Levels -1.4 dB.)
+        { auto k = defaultKit(); offsetKitLevels (k, 0.5f);
           setVoice (k, voiceKick, 60, 6, 0.15f, 3000, 10, 50);
           setVoice (k, voiceSnare, 200, 1, 0.07f, 7000, 60, 40);
           setVoice (k, voiceTomHigh, 170, 5, 0.15f, 3200, 15, 30); k.v[voiceTomHigh].pan = -0.20f;
@@ -405,7 +450,6 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceSnare2, 255, 1, 0.05f, 8600, 48, 70);
           setVoice (k, voiceRim, 340, 0, 0.04f, 5500, 40, 80);
           setVoice (k, voiceCymbal, 360, 1, 0.90f, 8000, 40, 40);
-          k.master = 85.0f;
           all[3] = k; }
         // 5. Big Ballad - low tunings, long tom decays, soft click, wide pans.
         { auto k = defaultKit();
@@ -419,18 +463,19 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceRim, 310, 0, 0.06f, 4500, 50, 85);
           setVoice (k, voiceCymbal, 310, 2, 2.60f, 6500, 50, 45);  k.v[voiceCymbal].pan = 0.15f;
           all[4] = k; }
-        // 6. Electro Disco - high kick, short snare, hat forward (+3 dB).
-        { auto k = defaultKit();
+        // 6. Electro Disco - high kick, short snare, hat forward
+        // (hat +3 dB over the kit base; v1.3.0: was Master 85 %,
+        // so the base is -1.4 dB and the hat lands at +1.6 dB).
+        { auto k = defaultKit(); offsetKitLevels (k, 0.5f);
           setVoice (k, voiceKick, 70, 10, 0.22f, 3200, 10, 95);
           setVoice (k, voiceSnare, 210, 2, 0.09f, 8000, 68, 75);
           setVoice (k, voiceTomHigh, 175, 9, 0.26f, 3000, 20, 50);
           setVoice (k, voiceTomMid, 132, 9, 0.30f, 2600, 20, 50);
           setVoice (k, voiceTomLow, 98, 9, 0.34f, 2200, 20, 50);
-          setVoice (k, voiceHat, 200, 0, 0.045f, 9500, 100, 35); k.v[voiceHat].levelDb = 3.0f;
+          setVoice (k, voiceHat, 200, 0, 0.045f, 9500, 100, 35); k.v[voiceHat].levelDb = 1.6f;   // +3.0 dB pre-v1.3.0
           setVoice (k, voiceSnare2, 265, 2, 0.06f, 9200, 52, 90);
           setVoice (k, voiceRim, 350, 0, 0.045f, 5800, 42, 100);
           setVoice (k, voiceCymbal, 370, 2, 1.80f, 8500, 42, 60);
-          k.master = 85.0f;
           all[5] = k; }
         // 7. Loose & Dark - Noise Tone halved, long kick, bend 10 st.
         { auto k = defaultKit();
@@ -456,20 +501,23 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceCymbal, 330, 2, 2.20f, 7000, 92, 35);
           all[7] = k; }
         // 9. Sub Kick - kick 36 Hz / Bend 20 st, toms low in the mix.
-        { auto k = defaultKit();
+        // (v1.3.0: was Master 85 %; Levels below are the old
+        // values -1.4 dB, the kick sits at the -1.4 dB base.)
+        { auto k = defaultKit(); offsetKitLevels (k, 0.5f);
           setVoice (k, voiceKick, 36, 20, 0.50f, 1800, 20, 80);
-          k.v[voiceSnare].levelDb = -6.0f;
-          k.v[voiceTomHigh].levelDb = -12.0f;
-          k.v[voiceTomMid].levelDb = -12.0f;
-          k.v[voiceTomLow].levelDb = -12.0f;
-          k.v[voiceHat].levelDb = -6.0f;
-          k.v[voiceSnare2].levelDb = -6.0f;
-          k.v[voiceRim].levelDb = -9.0f;
-          k.v[voiceCymbal].levelDb = -9.0f;
-          k.master = 85.0f;
+          k.v[voiceSnare].levelDb = -7.4f;    // -6.0 pre-v1.3.0
+          k.v[voiceTomHigh].levelDb = -13.4f; // -12.0
+          k.v[voiceTomMid].levelDb = -13.4f;
+          k.v[voiceTomLow].levelDb = -13.4f;
+          k.v[voiceHat].levelDb = -7.4f;
+          k.v[voiceSnare2].levelDb = -7.4f;
+          k.v[voiceRim].levelDb = -10.4f;     // -9.0
+          k.v[voiceCymbal].levelDb = -10.4f;
           all[8] = k; }
         // 10. Minimal Electro - kick / snare / hat only, the rest muted.
-        { auto k = defaultKit();
+        // (v1.3.0: was Master 85 % -> sounding voices at -1.4 dB;
+        // the muted voices stay at -60 dB, un-offset.)
+        { auto k = defaultKit(); offsetKitLevels (k, 0.5f);
           setVoice (k, voiceKick, 65, 12, 0.25f, 2800, 12, 90);
           setVoice (k, voiceSnare, 195, 2, 0.10f, 7200, 70, 70);
           k.v[voiceTomHigh].levelDb = -60.0f;
@@ -478,7 +526,6 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceSnare2, 240, 2, 0.07f, 8000, 58, 85); k.v[voiceSnare2].levelDb = -60.0f;
           k.v[voiceRim].levelDb = -60.0f;
           k.v[voiceCymbal].levelDb = -60.0f;
-          k.master = 85.0f;
           all[9] = k; }
         // 11. Timpani Toms - tom bend 2 st, long decays, low noise.
         { auto k = defaultKit();
@@ -486,11 +533,14 @@ const std::array<KitPreset, 12>& kitPresets()
           setVoice (k, voiceTomHigh, 196, 2, 0.68f, 1800, 8, 35); k.v[voiceTomHigh].pan = -0.30f;
           setVoice (k, voiceTomMid, 147, 2, 0.75f, 1600, 8, 35);
           setVoice (k, voiceTomLow, 110, 2, 0.83f, 1400, 8, 35);  k.v[voiceTomLow].pan = 0.30f;
-          k.v[voiceSnare].levelDb = -9.0f;
-          k.v[voiceHat].levelDb = -9.0f;
-          k.v[voiceSnare2].levelDb = -9.0f;
-          k.v[voiceRim].levelDb = -9.0f;
-          k.v[voiceCymbal].levelDb = -9.0f;
+          // v1.3.0: was Master 80 %, so these are the old
+          // -9.0 dB values with the -1.9 dB offset applied
+          // (kick / toms already sit at the -1.9 dB default).
+          k.v[voiceSnare].levelDb = -10.9f;
+          k.v[voiceHat].levelDb = -10.9f;
+          k.v[voiceSnare2].levelDb = -10.9f;
+          k.v[voiceRim].levelDb = -10.9f;
+          k.v[voiceCymbal].levelDb = -10.9f;
           all[10] = k; }
         // 12. Init Kit - section 4 defaults with Bend 6 st, Click 40 %.
         { auto k = defaultKit();
@@ -519,7 +569,8 @@ void ReviDrumVAudioProcessor::applyFactoryPreset (int index)
         setParameterValue (voiceParamID (v, idxLevel), pr.v[v].levelDb);
         setParameterValue (voiceParamID (v, idxPan), pr.v[v].pan);
     }
-    setParameterValue (masterParameterID, pr.master);
+    // Master is deliberately NOT set here (v1.3.0): factory
+    // presets never touch it.
     setParameterValue (velSensParameterID, pr.velSens);
     presetJustApplied = true;
 }
@@ -539,7 +590,7 @@ void ReviDrumVAudioProcessor::pushParametersToDSP()
         p.pan       = voiceParameters[v][idxPan]->load();
         dsp.setVoiceParams (v, p);
     }
-    dsp.setMaster (masterParameter->load() / 100.0f);
+    dsp.setMasterDb (masterParameter->load());
     dsp.setVelSens (velSensParameter->load() / 100.0f);
 }
 

@@ -11,8 +11,9 @@
 // version. Plugin-specific controls: nine hexagonal voice-select
 // buttons (v1.2.0; clicking one also previews its voice, and a
 // button lights up while its voice sounds), the selected voice's
-// 8 knobs (attachments rebind on voice switch), Master / Vel Sens
-// knobs and a small, quiet PANIC button (SPEC section 6).
+// 8 knobs (attachments rebind on voice switch), a horizontal
+// Master dB slider (v1.3.0, ReviChip-style), a Vel Sens knob
+// and a small, quiet PANIC button (SPEC section 6).
 
 // Hexagonal voice-select button (a nod to the hardware's pads; no
 // logo, no trademark text). v1.1.0: the voice's primary MIDI note
@@ -196,13 +197,19 @@ private:
     SliderWithLabel voiceKnobs[ReviDrumVAudioProcessor::numVoiceParams];
     SliderWithLabel masterSlider, velSensSlider;
     juce::TextButton panicButton { "PANIC" };
-    // Note-map block (v1.1.0): GM/UJAM toggle + faint summary of
-    // the current map, in the master row's empty right area.
-    // v1.2.0: three summary lines plus the program-change note.
-    juce::Label noteMapTitleLabel, noteMapLine1, noteMapLine2, noteMapLine3, noteMapLine4;
+    // Note-map toggle (v1.1.0): compact "NOTE MAP" label +
+    // GM/UJAM buttons in the bottom strip. The faint summary
+    // text lines were removed in the v1.3.0 layout rework (user
+    // request 2026-12-12: the note numbers live on the hex pads
+    // themselves, and the freed space went to the Master slider
+    // and a full-size Vel Sens knob).
+    juce::Label noteMapTitleLabel;
     juce::TextButton noteMapGMButton { "GM" }, noteMapUJAMButton { "UJAM" };
     int lastNoteMapDisplayed = -1;
-    int selectedVoice = keisoplug::voiceTomLow;
+    // Initially selected voice on first launch: KICK (v1.3.0,
+    // user request recorded 2026-12-10 - it used to open on
+    // TOM LOW).
+    int selectedVoice = keisoplug::voiceKick;
     juce::Rectangle<int> hexPanel, knobPanel, masterPanel;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     std::unique_ptr<SliderAttachment> voiceAttachments[ReviDrumVAudioProcessor::numVoiceParams];
