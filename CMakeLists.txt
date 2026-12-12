@@ -19,7 +19,7 @@
 cmake_minimum_required(VERSION 3.22)
 # Deployment target MUST be set before project() (standing rule).
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
-project(ReviDrumV VERSION 1.2.2)
+project(ReviDrumV VERSION 1.3.0)
 include(FetchContent)
 FetchContent_Declare(JUCE GIT_REPOSITORY https://github.com/juce-framework/JUCE.git GIT_TAG 8.0.10 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
@@ -46,10 +46,10 @@ target_link_libraries(ReviDrumV PRIVATE juce::juce_audio_utils juce::juce_audio_
 # -DREVIDRUMV_BUILD_TESTS=ON and run the produced console app.
 option(REVIDRUMV_BUILD_TESTS "Build the DSP test harness" OFF)
 if(REVIDRUMV_BUILD_TESTS)
-    juce_add_console_app(ReviDrumVTest PRODUCT_NAME "ReviDrumVTest" VERSION 1.2.2)
+    juce_add_console_app(ReviDrumVTest PRODUCT_NAME "ReviDrumVTest" VERSION 1.3.0)
     juce_generate_juce_header(ReviDrumVTest)
     target_sources(ReviDrumVTest PRIVATE Test/TestMain.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ParameterSnapshot.h Source/PluginDSP.h)
-    target_compile_definitions(ReviDrumVTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviDrum V" JucePlugin_Desc="Analog-modelled electronic drum kit in the style of early-80s drum synthesizer modules" JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52445635 JucePlugin_VersionString="1.2.2")
+    target_compile_definitions(ReviDrumVTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviDrum V" JucePlugin_Desc="Analog-modelled electronic drum kit in the style of early-80s drum synthesizer modules" JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52445635 JucePlugin_VersionString="1.3.0")
     target_link_libraries(ReviDrumVTest PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_basics PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()
 
@@ -60,9 +60,9 @@ endif()
 # clipped labels (standing rule, 2026-12-07).
 option(REVIDRUMV_BUILD_CAPTURE "Build the UI capture tool" OFF)
 if(REVIDRUMV_BUILD_CAPTURE)
-    juce_add_console_app(ReviDrumVCapture PRODUCT_NAME "ReviDrumVCapture" VERSION 1.2.2)
+    juce_add_console_app(ReviDrumVCapture PRODUCT_NAME "ReviDrumVCapture" VERSION 1.3.0)
     juce_generate_juce_header(ReviDrumVCapture)
     target_sources(ReviDrumVCapture PRIVATE Tools/CaptureMain.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ParameterSnapshot.h Source/PluginDSP.h)
-    target_compile_definitions(ReviDrumVCapture PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviDrum V" JucePlugin_Desc="Analog-modelled electronic drum kit in the style of early-80s drum synthesizer modules" JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52445635 JucePlugin_VersionString="1.2.2")
+    target_compile_definitions(ReviDrumVCapture PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="ReviDrum V" JucePlugin_Desc="Analog-modelled electronic drum kit in the style of early-80s drum synthesizer modules" JucePlugin_Manufacturer="keiso" JucePlugin_ManufacturerCode=0x4b656973 JucePlugin_PluginCode=0x52445635 JucePlugin_VersionString="1.3.0")
     target_link_libraries(ReviDrumVCapture PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp juce::juce_gui_basics PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 endif()

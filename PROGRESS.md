@@ -733,3 +733,215 @@ preview raises TOM LOW's activity only.
 - Initial selected voice on first launch should be KICK, not TOM LOW
   (currently the editor opens with TOM LOW selected). User said this
   can wait until the next change round; v1.2.2 builds as-is.
+
+## 2026-12-10 - Mac build v1.2.2 SUCCESS
+- User instructed the build (as-is; the KICK initial-selection change
+  stays pending for the next round, recorded above).
+- 7 v1.2.2 files uploaded to keiso2026/revidrum-v-plugin via the
+  browser route (3 commits). Final Actions run #15: Success.
+- Artifact ReviDrumV-macOS (12.7 MB) contains "ReviDrum V.vst3"
+  and "ReviDrum V.component".
+- vtool minimum macOS: VST3 and AU both Intel 10.13 /
+  Apple Silicon 11.0 (all values read).
+- DAW check by the user is still outstanding.
+
+## Pending for next update (recorded 2026-12-11, user request)
+- README install section: Automator folder-action explanation added
+  locally (auto-remove quarantine on copy into VST3/Components).
+  Include README.md in the next GitHub upload/build; no standalone
+  rebuild or upload for this alone.
+
+## 2026-12-12 - v1.3.0 source complete (Master exclusion + KICK initial selection)
+
+User request (2026-12-12): Master must not be part of presets;
+the per-kit loudness differences presets expressed via Master
+(80 % / 85 %) move into each voice's Level, so Master sits at
+0 dB as a pure final trim. Plus the pending item recorded
+2026-12-10 (editor opens with KICK selected) - DONE in this
+round. Local verification only; GitHub upload / Mac build NOT
+started (separate instruction required).
+
+### Audit (pre-v1.3.0 state)
+Master parameter: 0..100 % in 0.5 % steps, default 80 %.
+Factory preset Master values and non-default voice Levels
+(every voice not listed was Level 0.0 dB):
+| Preset | Master | Non-default Levels (dB) |
+|---|---|---|
+| 001 Prototype 2026 | 80 % | - |
+| 002 Classic 81 | 80 % | - |
+| 003 Deep Pew | 80 % | - |
+| 004 Tight Studio | 85 % | - |
+| 005 Big Ballad | 80 % | - |
+| 006 Electro Disco | 85 % | hat +3.0 |
+| 007 Loose & Dark | 80 % | - |
+| 008 All Noise | 80 % | - |
+| 009 Sub Kick | 85 % | snare/hat/snare2 -6.0, toms -12.0, rim/cymbal -9.0 |
+| 010 Minimal Electro | 85 % | tomH/tomM/tomL/snare2/rim/cymbal -60.0 (muted) |
+| 011 Timpani Toms | 80 % | snare/hat/snare2/rim/cymbal -9.0 |
+| 012 Init Kit | 80 % | - |
+Voice default Levels: all 0.0 dB.
+
+### Changes
+1. Master exclusion: KitPreset lost its master field and
+   applyFactoryPreset() no longer sets Master.
+   captureParameterSnapshot() excludes Master (with the preset
+   selector and Note Map); applyParameterSnapshot() skips it,
+   so user presets / A/B slots neither capture nor restore it
+   and a pre-v1.3.0 stored Master is ignored on load. DAW
+   project state still stores/restores Master normally.
+   Master default 80 % -> 100 % (0 dB; top of the 0..100 %
+   range, so it can only attenuate). DSP master init 0.8 -> 1.0.
+   Vel Sens remains part of presets.
+2. Rebalance: offsets 20*log10(0.80) = -1.94 -> -1.9 dB and
+   20*log10(0.85) = -1.41 -> -1.4 dB (0.1 dB Level grid).
+   Default voice Levels 0.0 -> -1.9 dB (PluginDSP.h table;
+   covers presets 001/012 and all default-derived voices).
+   The four ex-85 % kits (004/006/009/010) call the new
+   offsetKitLevels(k, +0.5f) right after defaultKit()
+   (-1.9 + 0.5 = -1.4 dB; skips muted voices, clamps to
+   -60..+6 dB); explicit Level assignments after the call
+   are final values. Before -> after:
+   - 001/002/003/005/007/008/012: all voices 0.0 -> -1.9.
+   - 004: all voices 0.0 -> -1.4.
+   - 006: base 0.0 -> -1.4; hat +3.0 -> +1.6.
+   - 009: kick 0.0 -> -1.4; snare/hat/snare2 -6.0 -> -7.4;
+     toms -12.0 -> -13.4; rim/cymbal -9.0 -> -10.4.
+   - 010: kick/snare/hat 0.0 -> -1.4; muted six stay -60.0.
+   - 011: kick/toms 0.0 -> -1.9; snare/hat/snare2/rim/cymbal
+     -9.0 -> -10.9.
+   No clamping (highest +1.6 dB, lowest non-muted -13.4 dB).
+3. Initial selection: editor selectedVoice voiceTomLow ->
+   voiceKick. The 2026-12-10 pending item above is done.
+4. Version bumped to 1.3.0 (CMake project + test/capture
+   targets and JucePlugin_VersionString definitions).
+
+### Verification
+- Linux Release build succeeds (all targets; needed
+  CPLUS_INCLUDE_PATH/C_INCLUDE_PATH -> ~/workspace/x11-headers
+  as before; one build attempt was interrupted by a runtime
+  restart at ~38 % and resumed incrementally to success).
+- Test suite: 186 checks, 0 failures (157 at v1.2.2 + 29 new).
+  Full output in test.log. Existing checks adjusted where
+  values legitimately changed (documented in the test names):
+  default Master 80 -> 100 %; snapshot/A-B/user-preset probe
+  parameter Master -> Vel Sens (Master is excluded now);
+  preset 006 hat Level +3.0 -> +1.6 dB; the v1.2.1
+  voice-switch test now clicks TOM L first (editor opens on
+  KICK). New checks: Master bit-identical after each of the
+  12 factory presets and after a program change; snapshot
+  contains no Master entry; legacy snapshot's stored Master
+  ignored while other values apply; A/B toggle/copy and user
+  preset save/load leave Master untouched; rebalance values
+  for 001/004/010/011 incl. muted voices staying at -60 dB;
+  editor opens with KICK selected (label + pad toggle).
+- Loudness equivalence (rendered, same hits kick/snare/hat/
+  tomL/crash, new Levels + Master 100 % vs reconstructed old
+  Levels + old Master, fresh processors): 001 +0.037 dB,
+  006 +0.011 dB, 010 +0.011 dB, 011 +0.038 dB RMS - the
+  0.1 dB-grid rounding only, all within the 0.1 dB tolerance.
+- ui-capture.png regenerated (old file deleted first,
+  checksum 7924dd63... -> b7463577...) and read: KICK pad
+  selected (blue), "Editing: KICK", Kick Level -1.9 dB,
+  Master knob 100 %, version label v1.3.0, no overflow /
+  overlap / clipped labels.
+- Docs: SPEC.md (header status, sections 3.6/4/5/6, new
+  section 14 with audit + rebalance table), README.md
+  (Master bullet, status, v1.3.0 changelog), this entry.
+- Files changed: CMakeLists.txt, Source/PluginDSP.h,
+  Source/PluginProcessor.cpp, Source/PluginEditor.h,
+  Test/TestMain.cpp, SPEC.md, README.md, PROGRESS.md,
+  test.log, ui-capture.png. Stopped at local verification -
+  GitHub upload and Mac build NOT started.
+
+## 2026-12-12 - v1.3.0 follow-up: Master dB slider (same round, no version bump)
+
+User request (2026-12-12): Master should be a slider like
+ReviChip's master, in dB, default 0 dB, adjustable up and
+down. Folded into the not-yet-built v1.3.0.
+
+- ReviChip 77 reference (read from its source): Master
+  -24..+12 dB in 0.1 dB steps, default 0 dB;
+  LinearHorizontal slider, 80 x 20 dB textbox on the right,
+  blue track (0xff4da3ff), label to the left of a 480 px
+  slider in its output strip; DSP gain 10^(dB/20) into a
+  smoothed linear master.
+- ReviDrum V now mirrors the range/step/style exactly:
+  parameter "master" (same ID) is -24..+12 dB, 0.1 dB
+  steps, default 0.0 dB, "x.x dB" readout. DSP:
+  setMasterDb() converts 10^(dB/20) into the existing
+  smoothed linear master gain (smoothing unchanged).
+  Preset/user-preset/A/B exclusion from earlier in v1.3.0
+  is untouched.
+- GUI: bottom-left 212 x 118 block holds the Master label
+  + horizontal slider (212 x 30, 80 px dB textbox right)
+  on top and the Vel Sens rotary (label left, knob +
+  textbox) below it. PANIC and the NOTE MAP block keep
+  their exact positions; window stays 880 x 480; layout
+  budget comment updated with the real numbers.
+- Compatibility (documented in SPEC section 14 / README,
+  no migration code): an old project's stored normalised
+  Master maps onto the dB range - old 80 % (0.80) loads as
+  +4.8 dB, old 100 % as +12.0 dB, old 0 % as -24.0 dB.
+  Check the Master slider after opening an old project.
+- Tests: 191 checks, 0 failures (186 + 5 new; full output
+  in test.log). Adjusted where Master units legitimately
+  changed: default check 100 % -> 0.0 dB; exclusion probes
+  now use dB values (-3.7 / -7.5 -> +6.0 / -12.0 dB);
+  equivalence reconstruction uses the rounded dB
+  equivalents of the old percent Master (-1.9 / -1.4 dB)
+  and now measures -0.000 dB RMS for 001/006/010/011 at
+  Master 0 dB. New checks: Master 0 dB render finite /
+  audible / below the soft clipper; +6 dB amplitude ratio
+  1.995 (expect 1.995); -24 dB floor ratio 0.0631 (expect
+  0.0631), finite and non-silent; editor Master is a
+  LinearHorizontal slider at 0.0 dB with a dB readout;
+  Vel Sens remains rotary.
+- Linux Release build succeeds (all targets; X11 include
+  path workaround as before). ui-capture.png regenerated
+  (old file deleted first, checksum b7463577... ->
+  9e26f230...) and read: Master horizontal slider with
+  "0.0 dB" readout bottom-left, Vel Sens rotary below it,
+  KICK selected, PANIC / NOTE MAP unmoved, v1.3.0 label,
+  no overflow / overlap / clipped labels. (The Vel Sens
+  knob is smaller than before - the price of fitting the
+  slider into the existing left block without moving
+  PANIC / NOTE MAP.)
+- Docs: SPEC.md (header, 3.6, section 4 globals, section
+  14 item D + compatibility), README.md (Master bullet,
+  status check count, v1.3.0 changelog), this entry.
+  Stopped at local verification - GitHub upload and Mac
+  build NOT started.
+
+## 2026-12-12 - v1.3.0 bottom-strip layout rework (follow-up)
+- User request: the note-map explanatory text may be removed;
+  redo the bottom row (the v1.3.0 Master slider had squeezed
+  Vel Sens into a small knob in the cramped 212 px left block).
+- Removed: the three note-map summary lines and the
+  "MIDI Program Change 0-11 selects presets 001-012" line
+  (note numbers remain on the hex pads; full map in SPEC
+  section 3.5 / README). Kept: compact "NOTE MAP" label +
+  GM/UJAM toggle.
+- New bottom strip (848 x 118): Master slider block 444
+  (label 18 + gap 6 + slider 34, vertically centred, ~350 px
+  track + 80 px dB textbox) + gap 28 + Vel Sens cell 106
+  (label 18 + slider 100, same cell as the voice knobs - knob
+  full size again) + gap 36 + note-map block 134 (label 18 +
+  gap 8 + GM 56 / UJAM 72 toggle row 30, vertically centred)
+  + gap 36 + PANIC 64 x 26 at the far right, vertically
+  centred. Layout-budget comment updated with these numbers.
+- No parameter/DSP/preset change. Tests: 194 checks,
+  0 failures (191 + 3 new: no explanatory text labels,
+  Master slider >= 400 px with Vel Sens 106x100 cell,
+  GM/UJAM toggle switches the map through the button path).
+  Full output in test.log.
+- Linux Release build succeeds (all targets).
+  ui-capture.png regenerated (old file deleted first,
+  md5 59f2a374... -> 58daf689...) and read: bottom row
+  balanced, Master slider wide with "0.0 dB", Vel Sens knob
+  full-size with 75 % readout, NOTE MAP GM/UJAM toggle,
+  PANIC small at far right, no note-map text lines, KICK
+  selected, v1.3.0 label, no overlap/clipping/empty gaps.
+- Docs: SPEC.md (section 6 note numbers + bottom strip,
+  section 14 item E), README.md (feature bullet, DAW-check
+  wording, v1.3.0 changelog), this entry. Stopped at local
+  verification - GitHub upload and Mac build NOT started.

@@ -36,9 +36,19 @@ ComboBox's latched menuActive flag - fixed by replacing
 the ComboBox trigger with a plain button; and the TOM H /
 TOM L pads swapped (toms now run L/M/H left to right).
 Source implementation COMPLETE (2026-12-10, see
-PROGRESS.md). The v1.2.2 Mac build (including any GitHub
-upload) has NOT started and must NOT start until the user
-gives a separate instruction.
+PROGRESS.md) and Mac-built the same day (Actions run #15,
+Success; vtool Intel 10.13 / Apple Silicon 11.0).
+v1.3.0 (section 14): Master is excluded from all presets
+and A/B snapshots and is a horizontal dB slider
+(-24..+12 dB, default 0 dB, ReviChip-style) as a pure
+final trim, with the old per-kit Master values (80 % /
+85 %) absorbed into the per-voice Levels so every kit
+sounds as before; plus the editor now opens with KICK
+selected (pending item from 2026-12-10). Source
+implementation COMPLETE (2026-12-12, see PROGRESS.md).
+The v1.3.0 Mac build (including any GitHub upload) has
+NOT started and must NOT start until the user gives a
+separate instruction.
 Date: 2026-12-10
 Basis: Simmons SDS-V (SDS5, 1981) owner's / service documentation
 and published technical descriptions of the modules. Behavioural
@@ -130,7 +140,7 @@ MIDI note (fixed map, sec. 3.5) + velocity
         |
   Amp envelope: exp decay, (level)^1.6 curve
         |
-  Voice Level / Pan -> stereo master (Master knob, limiter-free,
+  Voice Level / Pan -> stereo master (Master dB slider, limiter-free,
   soft clip only as a safety at 0 dBFS - see 3.6)
 ```
 
@@ -253,6 +263,15 @@ Master volume, Vel Sens, PANIC, ON/OFF. A safety soft clipper
 at 0 dBFS on the stereo bus only (all six voices at full level
 can sum over 0 dBFS); it is not a sound-design feature and does
 not engage at normal levels.
+Master semantics (v1.3.0, user request 2026-12-12): Master is
+a final trim only, shown as a horizontal slider like
+ReviChip 77's (LinearHorizontal, dB textbox on the right,
+blue track). Its range is -24..+12 dB in 0.1 dB steps with
+default 0 dB, adjustable both up and down, and it is EXCLUDED
+from factory presets, user presets and A/B snapshots - no
+preset change ever moves it. Kit-to-kit loudness differences
+live in the per-voice Levels instead (section 14). DAW
+project state still stores/restores Master normally.
 
 ## 4. Parameters (per voice, selected voice is edited)
 
@@ -264,7 +283,7 @@ not engage at normal levels.
 | Noise Tone | 400..12000 Hz | per voice | noise lowpass cutoff (log) |
 | Noise/Tone | 0..100 % | per voice | 0 = tone only, 100 = noise only |
 | Click | 0..100 % | per voice | attack burst level |
-| Level | -inf..+6 dB | 0 dB | voice mixer level |
+| Level | -inf..+6 dB | -1.9 dB | voice mixer level (default was 0 dB before v1.3.0; see section 14) |
 | Pan | L100..R100 | per voice | constant-power |
 
 Pitch ranges / defaults and per-voice defaults = the offline
@@ -289,7 +308,9 @@ it x 8 (both notes share the voice's other settings).
 value; v1.2.1 returns to x 8 at the user's request - see
 section 12.)
 
-Global parameters: Master (0..100 %, default 80 %), Vel Sens
+Global parameters: Master (-24..+12 dB slider, default
+0 dB since v1.3.0; a 0..100 % knob before - see section 14),
+Vel Sens
 (0..100 %, default 75 %), ON/OFF (ON).
 
 Not in v1.0: per-voice outputs (multi-out, decision 3), cymbal
@@ -298,9 +319,11 @@ MIDI learn / remapping, any effects (EQ/comp/reverb), sequencer.
 
 ## 5. Presets (12 factory presets)
 
-A preset sets ALL voices' parameters + Master/Vel Sens (it is
+A preset sets ALL voices' parameters + Vel Sens (it is
 a whole kit, unlike the per-module presets of the hardware).
-A preset never touches the Note Map (section 3.5).
+A preset never touches the Note Map (section 3.5) and, since
+v1.3.0, never touches Master either (sections 3.6 / 14);
+user presets and A/B snapshots exclude Master the same way.
 
 v1.1.0 (user request, 2026-12-10): display names carry the
 MIDI program number as an "NNN: " prefix, and incoming MIDI
@@ -324,7 +347,8 @@ so a program change behaves exactly like a menu selection.
 5. 005: Big Ballad - low tunings, long tom decays, soft click,
    wide pans: 80s ballad kit.
 6. 006: Electro Disco - high kick tuning, short snare,
-   closed-hat forward (Level +3 dB).
+   closed-hat forward (hat Level +3 dB over the kit base;
+   +1.6 dB absolute since the v1.3.0 rebalance).
 7. 007: Loose & Dark - Noise Tone halved on all voices, long
    kick, bend 10 st.
 8. 008: All Noise - Noise/Tone 90 %+ on toms/snare:
@@ -368,7 +392,9 @@ Plus the series-standard features (standing user rule,
 
 - Voice selection: six hexagonal buttons (a nod to the pads;
   no logo, no trademark text). The selected voice's knobs are
-  shown; switching voices does not change any sound.
+  shown; switching voices does not change any sound. The
+  editor opens with KICK selected (v1.3.0, user request
+  recorded 2026-12-10; it opened on TOM LOW before).
 - Hi-Hat selected: Pitch and Bend knobs are shown disabled
   (greyed, labelled "-") so the layout never moves.
 - Title: "ReviDrum V" only (no developer name, no trademark).
@@ -376,15 +402,20 @@ Plus the series-standard features (standing user rule,
   hex row 96 + knob block 8 x 104 wide = 832 + margins 48 =
   880; verify arithmetically again before the build.
 - Note numbers in the GUI (v1.1.0, user request 2026-12-10):
-  the master row's previously empty right area (494 x 118)
-  holds a note-map block: a "NOTE MAP" title, GM / UJAM toggle
-  buttons, and a faint two-line summary of the active map
-  (e.g. "KICK 35/36   SNARE 38/40   TOM H 48/50" /
-  "TOM M 45/47   TOM L 41/43   HAT 42/46"), plus a faint line
-  noting that program changes 0-11 select presets 001-012.
-  Each hexagonal button also shows its voice's primary note
-  number ("NOTE 48") in small faint text under the voice name.
-  Both update immediately when the map switches.
+  each hexagonal button shows its voice's primary note number
+  ("NOTE 48") in small faint text under the voice name, and
+  the bottom strip carries a compact "NOTE MAP" label with
+  GM / UJAM toggle buttons; both update immediately when the
+  map switches. (v1.1.0-v1.2.2 also showed a faint summary
+  block of the whole map plus a program-change note in the
+  bottom strip; removed in the v1.3.0 layout rework - see
+  section 14 item E. The full map table lives in section 3.5
+  and the README.)
+- Bottom strip (v1.3.0 layout rework): Master dB slider
+  block (444 px, vertically centred) | Vel Sens knob cell
+  (106 px, same size class as the voice knobs) | "NOTE MAP"
+  label + GM / UJAM toggle (134 px) | PANIC (64 x 26, far
+  right). Budget: 444 + 28 + 106 + 36 + 134 + 36 + 64 = 848.
 
 ## 7. Decision points
 
@@ -859,3 +890,120 @@ B. Pad order (user request): the tom pads swap ends - the
 State compatibility: no parameter ID, preset, plugin code
 or bundle ID changed. The preset trigger widget changed
 class (ComboBox -> Button); it holds no state of its own.
+
+## 14. v1.3.0 changes (user-requested, 2026-12-12)
+
+User request: Master volume must not be part of presets. The
+kit-to-kit loudness differences presets expressed via Master
+(80 % / 85 %) are absorbed into each voice's Level instead, so
+Master sits at 0 dB and serves purely as a final trim that
+preset changes never touch. (Same Master-exclusion as
+ReviChip 77 v1.1.0.) Plus the pending item from 2026-12-10:
+the editor opens with KICK selected.
+
+A. Master exclusion. Factory preset application no longer
+   sets Master (the KitPreset struct lost its master field).
+   captureParameterSnapshot() excludes Master alongside the
+   preset selector and the Note Map, and
+   applyParameterSnapshot() skips it too, so user presets and
+   A/B slots neither capture nor restore it - and a
+   pre-v1.3.0 user preset / A/B slot that still contains a
+   stored Master value has it ignored on load. DAW project
+   state (get/setStateInformation) is separate and still
+   stores/restores Master normally. Vel Sens remains part
+   of presets, unchanged. (Master's own parameter shape is
+   item D below.)
+
+B. Rebalance. Audit of the pre-v1.3.0 state: Master default
+   80 %; presets 001/002/003/005/007/008/011/012 at Master
+   80 %, presets 004/006/009/010 at Master 85 %. Voice Levels
+   were 0.0 dB everywhere except: 006 hat +3.0; 009 snare /
+   hat / snare2 -6.0, toms -12.0, rim / cymbal -9.0; 010
+   tomH / tomM / tomL / snare2 / rim / cymbal -60.0 (muted);
+   011 snare / hat / snare2 / rim / cymbal -9.0.
+   Offsets: 20*log10(0.80) = -1.94 dB -> -1.9 dB on the
+   Level parameter's 0.1 dB grid; 20*log10(0.85) = -1.41 dB
+   -> -1.4 dB. Implementation: every voice's DEFAULT Level
+   (section 4 table, hence presets 001 / 012 and every
+   default-derived voice) is now -1.9 dB, covering the
+   80 % kits as-is. The four 85 % kits call
+   offsetKitLevels(k, +0.5f) right after defaultKit()
+   (-1.9 + 0.5 = -1.4 dB); explicit Level assignments after
+   that call are final values. Muted voices (-60 dB) are
+   never offset. No clamping occurred (highest Level
+   +1.6 dB, lowest non-muted -13.4 dB, range -60..+6 dB).
+   Resulting Levels (voices not listed sit at the kit base):
+   - 001/002/003/005/007/008/012: all voices -1.9 dB.
+   - 004: all voices -1.4 dB.
+   - 006: base -1.4 dB, hat +1.6 dB (was +3.0).
+   - 009: kick -1.4; snare / hat / snare2 -7.4 (was -6.0);
+     toms -13.4 (was -12.0); rim / cymbal -10.4 (was -9.0).
+   - 010: kick / snare / hat -1.4; tomH / tomM / tomL /
+     snare2 / rim / cymbal -60.0 (muted, unchanged).
+   - 011: kick / toms -1.9; snare / hat / snare2 / rim /
+     cymbal -10.9 (was -9.0).
+   Equivalence, measured by rendering the same hits
+   (kick / snare / closed hat / tom low / crash) through
+   (new Levels + Master 0 dB) vs a reconstruction of the
+   pre-v1.3.0 state (old Levels + old Master), fresh
+   processors so the noise is identical. Measured before
+   the item-D slider change (old percent Master): 001
+   +0.037 dB, 006 +0.011 dB, 010 +0.011 dB, 011 +0.038 dB
+   RMS - exactly the 0.1 dB-grid rounding of the offsets.
+   The current test reconstructs the old Master as its
+   rounded dB equivalent (-1.9 / -1.4 dB) and measures
+   -0.000 dB for all four cases.
+
+C. Initial selection. The editor's selectedVoice now starts
+   at voiceKick (was voiceTomLow); the capture tool
+   therefore shows KICK selected. Display/selection only -
+   no parameter, preset or state change.
+
+D. Master dB slider (follow-up in the same v1.3.0 round,
+   user request 2026-12-12: "like ReviChip's master, a
+   slider, in dB, default 0 dB, adjustable up and down").
+   ReviChip 77's Master is -24..+12 dB in 0.1 dB steps,
+   default 0 dB, a LinearHorizontal slider with an 80 px
+   dB textbox on the right and a blue track; ReviDrum V
+   mirrors that range, step and style exactly (same
+   parameter ID "master"). The DSP converts with
+   gain = 10^(dB/20) into the existing smoothed linear
+   master gain, so 0 dB is unity and the section-14B
+   equivalence renders are unchanged. GUI: the bottom-left
+   212 x 118 block now holds the Master label + slider
+   (212 x 30) across the top and the Vel Sens rotary below
+   it; PANIC and the note-map block keep their positions
+   and the window stays 880 x 480. Preset exclusion (item
+   A) is untouched.
+
+E. Bottom-strip layout rework (follow-up in the same v1.3.0
+   round, user request 2026-12-12: the note-map explanatory
+   text may be removed; redo the bottom row). The three
+   summary lines and the program-change note are gone (note
+   numbers remain on the hex pads; the full map is in
+   section 3.5 / README). The 848 x 118 strip is now:
+   Master slider block 444 (label + 34 px slider, vertically
+   centred) + gap 28 + Vel Sens cell 106 (label 18 + slider
+   100, the voice-knob cell size - the knob is full size
+   again) + gap 36 + note-map block 134 ("NOTE MAP" label +
+   GM 56 / UJAM 72 toggle row, vertically centred) + gap 36
+   + PANIC 64 x 26 at the far right. No parameter, DSP or
+   preset change.
+
+State compatibility: no parameter ID, plugin code or bundle
+ID changed. Deliberate value changes: the voice Level
+defaults (0.0 -> -1.9 dB) and Master's unit/range
+(0..100 % knob, default 80 % -> -24..+12 dB slider, default
+0 dB) - a fresh instance sounds the same as before. No
+migration/remapping code was added for the unit change
+(user-requested): a project saved with the old percent
+Master stores a normalised value, which now maps onto the
+dB range - e.g. old Master 80 % (normalised 0.80) loads as
+-24 + 0.80 x 36 = +4.8 dB, old 100 % loads as +12.0 dB and
+old 0 % as -24.0 dB, so check the Master slider after
+opening an old project. Old user presets load with their
+stored Master ignored and their stored Levels as written
+(i.e. a kit saved at old Levels + Master 80 % now plays
+those Levels at whatever Master is set - about 1.9 dB
+louder at Master 0 dB; that is inherent to the requested
+change and was accepted by the user).

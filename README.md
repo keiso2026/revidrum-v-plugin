@@ -6,18 +6,19 @@ Analog-modelled electronic drum kit in the style of early-80s drum synthesizer m
 - Nine synthesized voices (Kick, Snare, Snare 2, Rimshot, three Toms, Hi-Hat, Cymbal) - no samples anywhere
 - Per voice: Pitch, Bend (falling pitch envelope), Decay, Noise Tone, Noise/Tone balance, Click, Level, Pan
 - Velocity changes the sound, not just the volume: harder hits bend deeper and sound brighter
-- Switchable MIDI note map, GM / UJAM: GM - Kick 35/36, Rim 37, Snare 38, Snare 2 40, Tom High 48/50, Mid 45/47, Low 41/43; UJAM - toms on 41/43/45. Hat 42 closed / 44 semi-open / 46 open with choke, Cymbal 49 crash / 51 ride (ride is higher-pitched and shorter than crash) in both maps. The current map is shown in the GUI (bottom-right block and on the hex buttons)
+- Switchable MIDI note map, GM / UJAM: GM - Kick 35/36, Rim 37, Snare 38, Snare 2 40, Tom High 48/50, Mid 45/47, Low 41/43; UJAM - toms on 41/43/45. Hat 42 closed / 44 semi-open / 46 open with choke, Cymbal 49 crash / 51 ride (ride is higher-pitched and shorter than crash) in both maps. The GUI's bottom strip has a NOTE MAP GM/UJAM toggle, and each hex pad shows its primary note number
 - The hex pads are playable: clicking one previews its voice, and a pad lights up (amber) while its voice is sounding
 - 12 factory presets with program numbers ("001: Prototype 2026" ... "012: Init Kit"), switchable by MIDI program change 0-11
 - User preset save/delete
   ("User: <name>"), A/B comparison with A->B copy (persisted in the
   DAW project). Presets never change the note map setting
+- Master is a final trim only: a horizontal slider in dB (-24..+12 dB, default 0 dB, like ReviChip) that is not part of any preset - factory presets, user presets and A/B switching never move it (kit loudness lives in the per-voice Levels)
 
 Formats: VST3 / AU / Standalone (JUCE 8.0.10).
 Minimum macOS: Intel 10.13 or later / Apple Silicon 11 or later
 (deployment target 10.13, verified with vtool after a Mac build).
 
-Status: v1.2.2 source implemented and verified locally on Linux (157 DSP/editor checks + UI capture). The v1.2.2 Mac build has NOT run yet - it waits for a separate instruction (v1.0.0 through v1.2.1 were Mac-built on 2026-12-10). See SPEC.md and PROGRESS.md.
+Status: v1.3.0 source implemented and verified locally on Linux (191 DSP/editor checks + UI capture). The v1.3.0 Mac build has NOT run yet - it waits for a separate instruction (v1.0.0 through v1.2.2 were Mac-built on 2026-12-10). See SPEC.md and PROGRESS.md.
 
 ## 手順
 
@@ -52,14 +53,47 @@ xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"ReviDrum V.vst3"
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"ReviDrum V.component"
 ```
 
+
+#### 毎回コマンドを入力しなくて済む方法（Automator のフォルダアクション）
+
+一度設定しておくと、プラグインをコピー先フォルダへ入れた時点で隔離属性が自動で外れるので、上のコマンドを毎回入力しなくて済みます。
+
+1. Automator を起動し、新規書類で「フォルダアクション」を選びます
+2. 画面上部で、対象フォルダに `~/Library/Audio/Plug-Ins/VST3` を指定します
+3. 左側のライブラリから「シェルスクリプトを実行」を右側へドラッグします
+4. シェルは `/bin/bash`、**入力の引き渡し方法は「引数として」に変更**します（「stdinへ」のままだとファイル名が渡らず、動きません）
+5. スクリプト欄に次を貼り付けます
+
+```sh
+for f in "$@"
+do
+    case "$f" in
+        *.vst3|*.component)
+            xattr -dr com.apple.quarantine "$f"
+            ;;
+    esac
+done
+```
+
+6. 名前を付けて保存します（例：`VST3検疫解除`）
+7. AU（`.component`）も使う場合は、対象フォルダを `~/Library/Audio/Plug-Ins/Components` にした同じフォルダアクションをもう1つ作ります
+
+注意：このフォルダへ入れた `.vst3` / `.component` は、出所を問わず自動で隔離属性が外れます。自分でビルドしたものや、信頼できる入手先のものだけを入れてください。DAW で認識されないときは、上のコマンドを手動で実行してください。
+
 ### 5. DAW で確認する
 
 1. Studio One などの DAW を起動します（起動時にスキャンされます）。すでに起動していた場合はプラグインの再スキャンを実行してください
 2. 楽器（インストゥルメント）一覧に **ReviDrum V**（keiso 製）が表示されれば成功です
-3. Trigger each voice from MIDI (GM map: Kick 35/36, Rim 37, Snare 38, Snare 2 40, Tom High 48/50, Mid 45/47, Low 41/43, Hi-Hat 42/44/46, Cymbal 49/51; or switch the Note Map to UJAM in the bottom-right of the GUI) and confirm the falling Bend on the toms, the hat choke (open/semi-open hat stopped by a closed hat), the ride sounding higher than the crash, and that PANIC silences all voices. Clicking a hex pad should preview that voice and light the pad up while it sounds
+3. Trigger each voice from MIDI (GM map: Kick 35/36, Rim 37, Snare 38, Snare 2 40, Tom High 48/50, Mid 45/47, Low 41/43, Hi-Hat 42/44/46, Cymbal 49/51; or switch the Note Map to UJAM with the toggle in the GUI's bottom strip) and confirm the falling Bend on the toms, the hat choke (open/semi-open hat stopped by a closed hat), the ride sounding higher than the crash, and that PANIC silences all voices. Clicking a hex pad should preview that voice and light the pad up while it sounds
 4. Send MIDI program changes 0-11 and confirm the factory presets switch (001-012)
 
 ## Changelog
+
+### v1.3.0
+
+- **Master is no longer part of any preset, and is now a dB slider.** Like ReviChip's master, it is a horizontal slider from -24 to +12 dB (0.1 dB steps, default 0 dB) that works purely as a final trim: factory presets, user presets and A/B switching never move it. The kit loudness differences presets used to express via Master (80 % / 85 %) were absorbed into the per-voice Levels (default Level is now -1.9 dB; the four ex-85 % kits sit at -1.4 dB), so every kit sounds as before with Master at 0 dB. Old user presets that still contain a stored Master value have it ignored on load. DAW project state still recalls Master, but note the unit change: a project saved with the old percent Master maps its stored value onto the dB range (old 80 % loads as +4.8 dB, old 100 % as +12.0 dB) - check the Master slider after opening an old project.
+- The editor now opens with KICK selected (was TOM LOW).
+- Bottom strip rearranged: the note-map summary text was removed (note numbers are on the hex pads; the full map is listed above), the Master slider is now wide, Vel Sens is back to a full-size knob, and the NOTE MAP GM/UJAM toggle and PANIC sit at the right end.
 
 ### v1.2.2
 
